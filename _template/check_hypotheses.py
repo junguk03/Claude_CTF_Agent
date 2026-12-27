@@ -37,6 +37,14 @@ def clean_path(p):
     return p
 
 
+def found(base, cp):
+    """파일이 있거나, out/056 · out/056~064처럼 번호로 적었으면 그 번호의 파일이 모두 있는지 본다."""
+    if (base / cp).exists():
+        return True
+    m = re.match(r"out/(\d{3,})(?:[~-](\d{3,}))?$", cp)
+    return bool(m) and all(any((base / "out").glob(f"{n}_*")) for n in m.groups() if n)
+
+
 def main():
     base = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parent
     hyp = base / "hypotheses.md"
@@ -86,7 +94,7 @@ def main():
         for name in ("근거", "증거"):
             for p in PATH_RE.findall(get(name)):
                 cp = clean_path(p)
-                if not (base / cp).exists():
+                if not found(base, cp):
                     problems.append(f"{where}: {name} 칸의 파일이 없다: {cp}")
 
     for p in problems:

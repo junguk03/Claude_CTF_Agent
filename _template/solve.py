@@ -108,6 +108,17 @@ def next_index():
     return max(nums, default=0) + 1
 
 
+def request_count(add=0):
+    """이 문제에 보낸 요청 수. out/request_count에 쌓는다."""
+    f = OUT / "request_count"
+    with _lock:
+        n = (int(f.read_text() or 0) if f.exists() else 0) + add
+        if add:
+            OUT.mkdir(exist_ok=True)
+            f.write_text(str(n))
+    return n
+
+
 def slug(s):
     s = re.sub(r"[^A-Za-z0-9._-]+", "_", s).strip("_")
     return (s or "root")[:60]
@@ -147,6 +158,7 @@ class Client:
         kw.setdefault("allow_redirects", False)  # 다른 호스트로 넘어가지 않게. 필요하면 직접 따라간다.
         r = self.s.request(method, url, **kw)
         self.count += 1
+        request_count(1)
         time.sleep(self.delay)
         name = self.last = self.save(r) if save else None
         if not self.quiet:
@@ -212,6 +224,7 @@ class Client:
         [t.join() for t in ts]
         for r in (r for r in res if r is not None):
             self.count += 1
+            request_count(1)
             name = self.last = self.save(r, "race")
             print(f"[동시 {method}] {urlsplit(url).path} -> {r.status_code} {len(r.content)}B "
                   f"{r.headers.get('Location', '')} {name}")

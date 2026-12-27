@@ -82,6 +82,11 @@ ticket tickets invite invites vault flag flag.txt readme README.md changelog CHA
 actuator/health h2-console wp-admin wp-login.php cgi-bin
 """.split()
 
+# 화면 표시용 class(badge badge-rejected)에서 서버가 쓰는 값을 읽을 때 건너뛰는 꾸밈 이름
+LOOKS = set("primary secondary info error success warning danger light dark sm md lg xl small large main default outline "
+            "active disabled block inline left right center top bottom title body header footer item link icon text label".split())
+REDIRECT_NAMES = {"next", "redirect", "redirect_uri", "redirect_url", "return", "return_to", "returnurl", "continue", "dest", "goto"}
+
 SKILLS = {
     "접근 제어": "ctf-access-control", "인증·토큰": "ctf-auth-token", "SQLi": "ctf-sqli",
     "SSTI·역직렬화": "ctf-ssti-deser", "파일·SSRF": "ctf-file-ssrf", "XSS·봇": "ctf-xss-bot",
@@ -288,6 +293,8 @@ class Recon:
         self.own_words = []
         self.static, self.skipped, self.notes = set(), set(), []
         self.comments, self.js, self.cookies = set(), {}, {}
+        self.values = collections.OrderedDict()               # 화면 문구 -> (서버 값, 파일)
+        self.no_save = set()                                  # 폼은 있지만 POST를 받지 않는 경로
         self.signals = []                                     # (점수, 분야, 근거, 파일)
         self.matrix, self.near, self.params, self.made = [], [], {}, []
         self.t0 = time.time()
@@ -349,6 +356,9 @@ class Recon:
             self.pages[key] = rec
         if p:
             self.comments |= {(c, r.kit_file) for c in p.comments}
+            for kind, val, text in re.findall(r'class="(?:[^"]*\s)?([a-z]+)\s+\1-([^\s"]+)"[^>]*>\s*([^<>]{1,20}?)\s*<', r.text):
+                if val.lower() not in LOOKS and kind not in ("btn", "button", "col", "icon") and text != val and re.search(r"\w", text):
+                    self.values.setdefault(text, (val, r.kit_file))
             for f in p.forms:
                 act = self.absolute(r.url, f["action"] or r.url)
                 if act:
@@ -542,6 +552,10 @@ class Recon:
             return ok
         if not login:
             self.notes.append("로그인 폼을 찾지 못함")
+            api = [k for k, v in self.js.items() if any("/api" in x for x in v)]
+            if api:
+                self.notes.append(f"스크립트가 화면을 그리는 앱으로 보인다. {', '.join(api)} 원문을 처음부터 끝까지 읽고, 가입·로그인 API로 "
+                                  "세션을 만든 뒤 c.store('A')로 저장한다. 폼 기준 신호는 이 앱에서 거의 비어 있다")
             return ok
         for label, pair in zip("AB", self.logins):
             who = dict(zip(("username", "password"), pair.split(":", 1)))
@@ -680,6 +694,65 @@ class Recon:
             if res.get(200):
                 self.signal(9, "접근 제어", f"{sh} 내 것이 아닌 번호 {res[200]}가 200")
 
+    # --- 싼 시험 ---
+    def login_quote(self):
+        """로그인 칸에 따옴표를 하나씩 넣어 틀린 로그인과 비교한다(제출 3번)."""
+        form = next((f for f in self.forms.values() if self.auth_kind(f) == "로그인"), None)
+        if not form:
+            return
+        res = []
+        for user, pw in (("zqnobody", "zqwrong"), ("zqnobody'", "zqwrong"), ("zqnobody", "zqwrong'")):
+            r, first = self.submit("익명", form, {"username": user, "password": pw})
+            res.append((first.status_code, self.message(r), first.kit_file))
+        base = res[0]
+        for what, got in zip(("아이디", "비밀번호"), res[1:]):
+            if got[:2] != base[:2]:
+                self.signal(11 if got[0] >= 500 > base[0] else 7, "SQLi",
+                            f"로그인 {what} 칸에 따옴표 하나를 넣으면 달라진다: {base[0]} → {got[0]}. 대조 {base[2]}", got[2])
+        if all(g[:2] == base[:2] for g in res[1:]):
+            self.notes.append(f"로그인 따옴표 시험: 두 칸 모두 틀린 로그인과 같은 응답 ({res[1][2]}, {res[2][2]})")
+
+    def quick_paths(self, labels):
+        """관리자 화면과, 내 데이터에 닿는 다른 경로(수정·API)만 몇 번 확인한다. 전체 목록은 hidden."""
+        who = "A" if "A" in labels else "익명"
+        base = self.base.rstrip("/")
+        todo = ["/admin", "/download"]
+        for sh, urls in self.shapes("A").items() if who == "A" else []:
+            path = urlsplit(urls[0]).path.rstrip("/")
+            if not re.search(r"/\d+$", path):
+                continue
+            todo += [f"/api{path}", f"{path}/edit"]
+            num = path.rsplit("/", 1)[-1]
+            todo += [f"{p.rstrip('/')}/{num}/edit" for (m, p), f in self.forms.items()
+                     if m == "POST" and "{" not in p and not self.auth_kind(f) and not words(p) & (FORM_SKIP | {"forgot", "preview"})]
+        have = {p["path"] for p in self.pages.values()}
+        todo = [p for p in dict.fromkeys(todo) if p not in have][:14]
+        miss = self.fetch(who, f"{base}/zq{secrets.token_hex(4)}", save=False)
+        if miss is None or miss.status_code != 404:
+            self.notes.append("없는 경로도 404가 아니라서 자주 쓰는 경로 확인을 건너뜀. recon.py hidden을 쓴다")
+            return
+        for p in todo:
+            r = self.fetch(who, base + p)
+            if r is None or r.status_code == 404:
+                continue
+            rec, _ = self.record(who, r)
+            self.notes.append(f"링크에 없는 경로: {p} → {r.status_code} {rec['loc']} ({r.kit_file})")
+            if p.startswith("/api") and rec["json"]:
+                self.signal(7, "접근 제어", f"{shape(p)} JSON 응답이 있다. 칸: {', '.join(rec['json'])}. 화면에 없는 칸이 있는지 비교한다", r.kit_file)
+            elif p.endswith("/edit") and r.status_code == 200:
+                o = self.client(who).req("OPTIONS", base + p, save=False)  # 저장을 받는 화면인지 바꾸지 않고 묻는다
+                allow = o.headers.get("Allow", "")
+                if allow and "POST" not in allow:
+                    self.no_save.add(shape(p))
+                    self.notes.append(f"{shape(p)} 는 보기만 된다(Allow: {allow}). 저장 시험을 하지 않는다")
+                    continue
+                self.signal(8, "접근 제어", f"{shape(p)} 수정 화면이 있다. 저장할 때 폼에 없는 칸(status, role 등)을 넣어 본다", r.kit_file)
+            elif p == "/admin" and r.status_code in (401, 403):
+                loose = [k for k, v in self.cookies.items() if (n := cookie_notes(k, v)) and ("서명 없는" in n or "평문" in n)]
+                if loose:
+                    self.signal(10, "인증·토큰", f"/admin이 {r.status_code}다. 서명 없는 쿠키 {', '.join(loose)}의 역할을 바꿔 "
+                                "**이 화면에서** 시험한다. 일반 화면은 이 쿠키를 안 볼 수 있다", r.kit_file)
+
     def shapes(self, label):
         d = collections.defaultdict(list)
         for u in self.own(label):
@@ -764,6 +837,9 @@ class Recon:
                 found, n, note = self.probe(label, url, val)
                 self.params[key][val] = {"found": {k: v[0] for k, v in found.items()}, "requests": n, "note": note}
                 for name, (why, f, obj) in found.items():
+                    if any(m == "GET" and p == key.partition("?")[0] and name in {x["name"] for x in f2["fields"]}
+                           for (m, p), f2 in self.forms.items()):
+                        continue  # 화면에 보이는 조회 칸이다. 숨은 파라미터가 아니다
                     if val == "zqcanary" and name in self.params[key][num]["found"]:
                         continue  # 번호로 이미 찾은 이름이다
                     area = "접근 제어" if obj or val == num else "SSTI·역직렬화" if "넣은 값" in why else "파일·SSRF"
@@ -776,6 +852,8 @@ class Recon:
             score = 7 if "서명 없는" in note or "평문" in note else 6 if "JWT" in note else 3
             self.signal(score, "인증·토큰", note)
         for (method, path), f in self.forms.items():
+            if path in self.no_save:
+                continue
             names = {x["name"].lower(): x["type"] for x in f["fields"]}
             kind = self.auth_kind(f)
             if kind == "로그인":
@@ -799,6 +877,16 @@ class Recon:
                 self.signal(6, "SSTI·역직렬화", f"미리보기·렌더링 {method} {path}", f["file"])
             if words(path) & {"report", "review", "contact", "feedback"}:
                 self.signal(5, "XSS·봇", f"누군가 읽을 수 있는 글 {method} {path}", f["file"])
+        for text, (val, f) in self.values.items():
+            self.notes.append(f"화면 문구와 서버 값: “{text}” = `{val}` ({f}). 값을 바꿔 저장할 때는 화면 문구가 아니라 서버 값과 같은 형식을 쓴다")
+        for key in {p["key"] for p in self.pages.values()} | set(self.known):
+            q = {x.lower() for x in key.partition("?")[2].split("&")} & REDIRECT_NAMES
+            if q:
+                self.signal(6, "파일·SSRF", f"이동할 주소를 받는 {key}: 밖으로도 이동하면, 주소를 검사하는 다른 기능에 이 경로를 넣어 우회한다")
+        for path, urls in self.js.items():
+            hit = [x for x in urls if words(x) & {"preview", "fetch", "proxy", "import", "crawl", "screenshot", "webhook"} and "/api" in x]
+            if hit:
+                self.signal(6, "파일·SSRF", f"스크립트가 부르는 {', '.join(hit)}: 주소를 넘기면 서버가 대신 여는지 본다", path)
         for key in self.known:
             q = set(key.partition("?")[2].split("&")) - {""}
             if q & {"file", "path", "name", "filename", "doc", "template", "page", "download"}:
@@ -830,7 +918,9 @@ class Recon:
             for label in labels:
                 self.stage(f"{label} 데이터 화면 읽기", lambda: self.crawl(label, list(self.objects[label])))
             self.stage("접근 제어 비교", lambda: self.access(labels))
+        self.stage("로그인 따옴표 시험", self.login_quote)
         self.stage("숨은 파라미터 찾기", lambda: self.find_params(labels))
+        self.stage("자주 쓰는 경로 확인", lambda: self.quick_paths(labels))
         self.stage("신호 정리", self.static_signals)
         for label in labels:
             self.client(label).store(label)
@@ -995,6 +1085,7 @@ class Recon:
         for c in d["cookies"]:
             forged = [r[2] for r in reqs if (m := re.search(re.escape(c) + r"=([^;]*)", r[4])) and m.group(1) not in issued]
             row(f"쿠키 {c}", "값 바꾸기", forged)
+        print(f"지금까지 보낸 요청 {self.m.request_count()}회 (Client로 보낸 것만)")
         print(f"안 해본 것 {len(todo)}개 (저장된 요청 {len(reqs)}개 기준. 값의 모양으로 분류했으니 '함'도 원문을 확인한다)")
         print("\n".join("- " + x for x in todo))
         print(f"\n해본 것 {len(done)}개")
@@ -1065,6 +1156,9 @@ def main():
     if not a.path:
         ap.error("params에는 경로가 필요하다")
     rc.connect()
+    if a.who != "익명" and not (rc.m.OUT / "sessions.json").exists():
+        print("저장된 세션이 없어 익명으로 보낸다")
+        a.who = "익명"
     if a.who != "익명":
         rc.client(a.who).load(a.who)
     url, rj = urljoin(rc.base, a.path), rc.m.OUT / "recon.json"
