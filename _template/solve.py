@@ -9,10 +9,14 @@
 - 요청과 응답 원문은 out/NNN_메서드_경로.txt 로 저장한다. 번호는 이어서 붙고 덮어쓰지 않는다.
 - 플래그 형식은 scope.md "플래그 형식"에서 읽어 응답마다 자동으로 찾는다.
 - 세션은 Burp 값을 쓰지 말고 login()처럼 흐름을 따라 새로 받는다.
+- tools/recon.py map을 돌렸으면 c.load("A") 한 줄로 그 계정 세션을 이어 쓴다(매번 다시 로그인하지 않는다).
+- 동시 요청은 c.race()만 쓴다. 한 번에 최대 20개.
 """
 import argparse
+import json
 import re
 import sys
+import threading
 import time
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit
@@ -25,6 +29,8 @@ except ImportError:
 HERE = Path(__file__).resolve().parent
 OUT = HERE / "out"
 SCOPE = HERE / "scope.md"
+RACE_MAX = 20
+_lock = threading.Lock()  # 동시 요청에서 파일 번호가 겹치지 않게 한다
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1", "0.0.0.0", "host.docker.internal"}
 
 REQUIRED = ["종류", "대회 또는 플랫폼 이름", "문제 페이지 캡처 경로", "대상 주소",
@@ -98,7 +104,7 @@ def flag_regex(fmt):
 
 # ---------- HTTP ----------
 def next_index():
-    nums = [int(p.name[:3]) for p in OUT.glob("[0-9][0-9][0-9]_*")]
+    nums = [int(m.group(1)) for p in OUT.glob("[0-9]*_*") if (m := re.match(r"(\d+)_", p.name))]
     return max(nums, default=0) + 1
 
 
@@ -116,13 +122,16 @@ def text_of(b):
 
 
 class Client:
-    def __init__(self, base, delay, flag_re, proxy=None):
+    def __init__(self, base, delay, flag_re, proxy=None, label="", quiet=False):
         self.base = base.rstrip("/") + "/"
         self.host = host_port(self.base)
         self.delay = delay
         self.flag_re = flag_re
         self.found = []
-        self.n = next_index()
+        self.label = label  # 누구로 보낸 요청인지. 파일 이름 끝에 붙는다 (예: 012_GET_apply.A.txt)
+        self.quiet = quiet
+        self.count = 0
+        self.last = None  # 마지막으로 저장한 파일
         self.s = requests.Session()
         self.s.headers["User-Agent"] = "Mozilla/5.0 (ctf-solve)"
         if proxy:
@@ -137,9 +146,11 @@ class Client:
         kw.setdefault("timeout", 15)
         kw.setdefault("allow_redirects", False)  # 다른 호스트로 넘어가지 않게. 필요하면 직접 따라간다.
         r = self.s.request(method, url, **kw)
+        self.count += 1
         time.sleep(self.delay)
-        name = self.save(r) if save else None
-        print(f"[{method}] {urlsplit(url).path or '/'} -> {r.status_code} {len(r.content)}B {name or ''}")
+        name = self.last = self.save(r) if save else None
+        if not self.quiet:
+            print(f"[{method}] {urlsplit(url).path or '/'} -> {r.status_code} {len(r.content)}B {name or ''}")
         self.find_flag(r, name)
         return r
 
@@ -149,12 +160,70 @@ class Client:
     def post(self, path="", **kw):
         return self.req("POST", path, **kw)
 
-    def save(self, r):
+    # 세션 이어 쓰기: out/sessions.json {"A": {"cookies": {...}, "username": ..., "password": ...}}
+    def store(self, label, **info):
+        OUT.mkdir(exist_ok=True)
+        f = OUT / "sessions.json"
+        d = json.loads(f.read_text(encoding="utf-8")) if f.exists() else {}
+        d[label] = {**d.get(label, {}), **info, "cookies": self.s.cookies.get_dict()}
+        f.write_text(json.dumps(d, ensure_ascii=False, indent=1), encoding="utf-8")
+        self.label = label
+
+    def load(self, label):
+        """저장된 계정의 쿠키를 싣고 아이디·비밀번호 등을 돌려준다. 만료됐으면 그 값으로 다시 로그인한다."""
+        d = json.loads((OUT / "sessions.json").read_text(encoding="utf-8"))[label]
+        self.s.cookies.clear()
+        for k, v in d["cookies"].items():
+            self.cookie(k, v)
+        self.label = label
+        return d
+
+    def cookie(self, name, value):
+        """쿠키 하나를 바꾼다. 같은 이름이 도메인만 다르게 두 개 남아 옛 값이 같이 가는 것을 막는다."""
+        for c in [c for c in self.s.cookies if c.name == name]:
+            self.s.cookies.clear(c.domain, c.path, c.name)
+        host = self.host[0]
+        self.s.cookies.set(name, value, domain=host if "." in host or ":" in host else host + ".local", path="/")
+
+    def race(self, method, path, n=10, **kw):
+        """같은 요청 n개를 동시에 보낸다(최대 20). 결과 순서대로 응답 목록을 돌려준다."""
+        n = max(2, min(int(n), RACE_MAX))
+        url = path if re.match(r"^https?://", path) else urljoin(self.base, path.lstrip("/"))
+        if host_port(url) != self.host:
+            raise ValueError(f"대상 밖 주소라 보내지 않는다: {url}")
+        kw.setdefault("timeout", 30)
+        kw.setdefault("allow_redirects", False)
+        res, gate = [None] * n, threading.Barrier(n)
+        cookies = self.s.cookies.get_dict()
+
+        def one(i):
+            s = requests.Session()  # 연결을 따로 써야 정말 동시에 간다
+            s.headers.update(self.s.headers)
+            s.cookies.update(cookies)
+            s.proxies, s.verify = self.s.proxies, self.s.verify
+            gate.wait()
+            try:
+                res[i] = s.request(method, url, **kw)
+            except requests.RequestException as e:
+                print(f"[동시 {i}] 실패: {type(e).__name__}")
+
+        ts = [threading.Thread(target=one, args=(i,)) for i in range(n)]
+        [t.start() for t in ts]
+        [t.join() for t in ts]
+        for r in (r for r in res if r is not None):
+            self.count += 1
+            name = self.last = self.save(r, "race")
+            print(f"[동시 {method}] {urlsplit(url).path} -> {r.status_code} {len(r.content)}B "
+                  f"{r.headers.get('Location', '')} {name}")
+            self.find_flag(r, name)
+        time.sleep(self.delay)
+        return [r for r in res if r is not None]
+
+    def save(self, r, tag=""):
         OUT.mkdir(exist_ok=True)
         p = r.request
         u = urlsplit(p.url)
-        name = f"out/{self.n:03d}_{p.method}_{slug(u.path)}.txt"
-        self.n += 1
+        tail = "".join(f".{x}" for x in (self.label, tag) if x)
         try:
             resp_headers = list(r.raw.headers.items())
         except Exception:
@@ -165,7 +234,9 @@ class Client:
                   f"HTTP {r.status_code} {r.reason}"]
         lines += [f"{k}: {v}" for k, v in resp_headers]
         head = ("\n".join(lines) + "\n\n").encode("utf-8", "replace")
-        (HERE / name).write_bytes(head + r.content)
+        with _lock:
+            name = f"out/{next_index():03d}_{p.method}_{slug(u.path)}{tail}.txt"
+            (HERE / name).write_bytes(head + r.content)
         return name
 
     def find_flag(self, r, name):
@@ -179,8 +250,10 @@ class Client:
 
 # ---------- 풀이 ----------
 def login(c):
-    """문제 인스턴스 안의 계정으로 새 세션을 받는다. 필요할 때 채운다."""
-    pass
+    """문제 인스턴스 안의 계정으로 새 세션을 받는다. 필요할 때 채운다.
+    정찰 도구를 돌린 뒤에는 c.load("A")로 충분하다. 마지막 제출용 풀이는 가입부터 새로 하게 쓴다."""
+    if (OUT / "sessions.json").exists():
+        c.load("A")
 
 
 def solve(c):

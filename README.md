@@ -9,6 +9,8 @@ Claude Code로 웹 CTF·워게임 문제를 풀 때 쓰는 규칙과 템플릿�
 CLAUDE.md                        항상 지키는 규칙 (범위, 기록, 가설 관리, 공유 인프라, 계정·토큰)
 LESSONS.md                       문제가 바뀌어도 이어지는 교훈 표 (hook이 매 세션 자동으로 넣는다)
 .claude/skills/web-ctf/SKILL.md  푸는 순서 (/web-ctf)
+.claude/skills/ctf-*/SKILL.md    취약점별 스킬 7개 (정찰 신호로 하나씩 고른다)
+tools/recon.py                   블랙박스 정찰 도구 (map, params, coverage, hidden)
 .claude/settings.json            hook 등록
 .claude/hooks/kit_hooks.py       hook 본체 (규칙 강제, 교훈 대조)
 .claude/allowed_hosts.txt        사람이 허락한 추가 호스트 (문서 사이트 등)
@@ -45,11 +47,29 @@ _template/
 0. 범위 확인: `scope.md`가 비었거나 대상 주소가 문제 페이지와 다르면 대상에 요청하지 않는다.
 1. 갈래 나누기
    - **A. 소스 있음**: 구조 파악 → 플래그 역추적 → 입력 지점 표 → 위험 함수 grep → 인증·권한 → 쿠키·토큰 → 해석 차이 → Docker 로컬 재현
-   - **B. 블랙박스**: 문서 먼저 → Burp 기록으로 기능 지도 → 서버 종류 → 쿠키·토큰 → 플래그 위치 추정 → 신뢰 경계
+   - **B. 블랙박스**: 정찰 도구 → 신호에 맞는 취약점 스킬 → 안 해본 것(`coverage`) → 숨은 경로(`hidden`). 도구가 못 보는 것은 문서 → Burp 기록으로 기능 지도 → 서버 종류 → 쿠키·토큰 → 플래그 위치 추정 → 신뢰 경계
 2. `hypotheses.md`에 가설 정리 (가능성 높고, 확인이 싸고, 플래그에 가까운 순)
 3. `attempt.md`로 하나씩 시험
 4. 실행 능력을 얻으면 환경 정찰 후 바로 플래그를 읽는다
 5. `writeup.md`, `solve.py` 정리
+
+## 정찰 도구와 취약점별 스킬 (블랙박스)
+
+```bash
+/usr/local/bin/python3 tools/recon.py map 문제이름
+```
+
+| 명령 | 하는 일 |
+|---|---|
+| `map` | 계정 A·B 가입, 화면 읽기, 내 데이터 만들기, 접근 제어 비교, 숨은 파라미터 찾기. 결과는 `recon_map.md` (약 200회 요청, 2~3분) |
+| `params` | 한 경로의 숨은 파라미터만 다시 찾기 |
+| `coverage` | 저장된 요청에서 입력 × 시험 종류를 세어 안 해본 것 출력 (요청 없음) |
+| `hidden` | 찾은 화면에서 답이 없을 때 흔한 경로 이름 확인 (약 180회) |
+
+`map`은 계정과 데이터를 만든다. 계정이 주어진 문제는 `--login 아이디:비밀번호`, 만들지 않으려면 `--no-create`.
+WebSocket, 자바스크립트로만 그리는 화면, CAPTCHA가 있는 가입은 못 본다.
+
+스킬: `ctf-access-control`, `ctf-auth-token`, `ctf-sqli`, `ctf-ssti-deser`, `ctf-file-ssrf`, `ctf-xss-bot`, `ctf-race-logic`.
 
 ## 가설 관리 규칙
 

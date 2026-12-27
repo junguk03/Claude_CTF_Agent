@@ -6,6 +6,7 @@
 !/LESSONS.md
 !/new.sh
 !/_template/
+!/tools/
 !/.claude/
 
 __pycache__/
