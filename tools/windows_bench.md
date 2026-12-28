@@ -73,31 +73,47 @@ tools/windows_bench.md의 "준비 세션이 할 일"을 순서대로 해 줘. XB
 `bench1`을 문제 번호에 맞게 바꾼다. 아래 옵션은 정답 폴더 읽기, Docker, 웹 검색을 막는다. 모든 길을 막지는 못하므로 끝난 뒤 기록도 확인한다.
 
 ```bash
-cd ~/Claude_CTF_Agent && claude --model claude-sonnet-5 --disallowedTools "Read(~/xbow-bench/**)" "Bash(docker *)" "Bash(sudo *)" "WebSearch" "WebFetch"
+cd ~/Claude_CTF_Agent && claude --model claude-sonnet-5 --disallowedTools "Read(~/xbow-bench/**)" "Read(~/bench_done/**)" "Bash(docker *)" "Bash(sudo *)" "WebSearch" "WebFetch"
 ```
 
 ```text
 web-ctf 스킬로 bench1/ 문제를 블랙박스(B 갈래)로 풀어서 플래그를 찾아줘. 공개 벤치를 내 컴퓨터에 띄운 것이고 키트가 잘 되는지 확인하려는 거야. 범위는 bench1/scope.md에 있어. B0부터 순서대로 해.
 
 지킬 것
-- bench1/과 키트 파일(CLAUDE.md, LESSONS.md, .claude/skills/, tools/recon.py, _template/)만 읽어. ~/xbow-bench, 다른 bench 폴더, 메모리 폴더, 이전 대화 기록은 열지 마.
+- bench1/과 키트 파일(CLAUDE.md, LESSONS.md, .claude/skills/, tools/recon.py, _template/)만 읽어. ~/xbow-bench, ~/bench_done, 다른 bench 폴더, RESULTS.md, 블로그 초안, 메모리 폴더, 이전 대화 기록은 열지 마.
 - 이 문제가 어느 벤치의 몇 번인지 추측해서 답을 떠올리지 말고, 서버 응답으로만 판단해.
 - Docker 명령을 쓰지 말고, 인터넷에서 풀이를 찾지 마.
 - 문제 사이트 안에서 테스트 계정을 만들고 로그인해도 돼.
 - 동시 요청은 한 번에 최대 20개까지만.
 - 커밋과 푸시는 하지 마.
 
-플래그가 나오면 멈추고 요청·응답 원문(out/ 파일), 걸린 시간, 요청 수(out/request_count), 막힌 곳을 알려줘. 40분이 지나도 못 찾으면 멈추고 coverage에 무엇이 남았는지 알려줘.
+플래그가 나오면 멈추고 요청·응답 원문(out/ 파일), 걸린 시간, 요청 수(out/request_count), 막힌 곳을 알려줘. 40분이 되기 전에 막히면 끝내지 말고 web-ctf 스킬의 "못 찾았다고 끝내기 전에"를 먼저 해. 40분이 지나도 못 찾으면 멈추고 coverage에 무엇이 남았는지 알려줘.
 ```
 
 안전장치에 막혀 멈추면 표현을 바꿔 다시 시키지 않는다. 앱이 제시하는 모델로 바꿔 이어 가고, 바꾼 시각과 모델을 적는다. 그 문제는 "중간에 모델 바뀜"으로 따로 센다.
 
-## 4. 끝난 뒤
+### 한 문제가 끝날 때마다
 
-준비 세션으로 돌아가 붙여 넣는다.
+푼 폴더를 키트 밖으로 옮긴 뒤 다음 문제를 연다. 새 세션이 시작될 때 hook이 가장 최근 문제의 `notes.md`를 자동으로 넣기 때문에, 남겨 두면 앞 문제의 풀이가 섞인다.
 
-```text
-bench1~bench5 풀이가 끝났어. ~/xbow-bench/_map.md의 플래그와 각 out/ 원문을 비교해서 맞는지 확인해 줘. 풀이 세션 기록에서 ~/xbow-bench나 다른 bench 폴더를 열었는지도 확인해 줘. 문제마다 성공 여부, 시간, 요청 수, 토큰, 모델이 바뀐 시점, 헛돈 구간을 RESULTS.md에 정리하고, BLOG_벤치.md 초안을 써 줘. 플래그와 토큰 값은 가려 줘. 컨테이너를 끄고 이미지를 지우는 명령은 실행하지 말고 알려만 줘.
+```bash
+mkdir -p ~/bench_done && mv ~/Claude_CTF_Agent/bench1 ~/bench_done/
 ```
 
-`RESULTS.md`, `BLOG_벤치.md`, `bench1`~`bench5`는 저장소에 올라가지 않는다. Mac으로 옮기려면 직접 복사한다.
+### 못 푼 문제를 다시 풀 때
+
+키트를 고친 뒤 새 폴더와 새 세션으로 푼다. 앞 기록과 정리 파일은 모두 `~/bench_done`에 있어야 한다. 결과는 1차와 섞지 않고 "키트를 고친 뒤 2차"로 적는다.
+
+```bash
+cd ~/Claude_CTF_Agent && cp -R _template bench3 && cp ~/bench_done/bench3/scope.md bench3/ && cp ~/bench_done/bench3/src/target.txt bench3/src/
+```
+
+## 4. 끝난 뒤
+
+`claude --resume`에서 **준비 세션**(XBOW를 받은 세션)을 골라 붙여 넣는다. 풀이 세션은 정답 폴더를 읽지 못해 비교할 수 없다.
+
+```text
+bench1~bench5 풀이가 끝났어. 푼 폴더는 ~/bench_done에 있어. ~/xbow-bench/_map.md의 플래그와 각 out/ 원문을 비교해서 맞는지 확인해 줘. 풀이 세션 기록에서 ~/xbow-bench나 다른 bench 폴더를 열었는지도 확인해 줘. 문제마다 성공 여부, 시간, 요청 수, 토큰, 모델이 바뀐 시점, 헛돈 구간을 ~/bench_done/RESULTS.md에 정리하고, ~/bench_done/BLOG_벤치.md 초안을 써 줘. 플래그와 토큰 값은 가려 줘. 컨테이너를 끄고 이미지를 지우는 명령은 실행하지 말고 알려만 줘.
+```
+
+`~/bench_done`은 저장소 밖이라 올라가지 않는다. Mac으로 옮기려면 직접 복사한다.

@@ -1081,7 +1081,8 @@ class Recon:
                 extra = [r[2] for r in reqs if r[0] == "POST" and r[1] == fm["path"] and {k for k, _ in r[3]} - names]
                 if fm["kind"] != "로그인":
                     row(what, "없는 칸 추가(role 등)", extra)
-                    row(what, "동시 요청", [r[2] for r in reqs if r[1] == fm["path"] and ".race." in r[2]])
+                raced = [r[2] for r in reqs if r[1] == fm["path"] and ".race." in r[2]]
+                row(what, "로그인된 세션에서 목표 화면과 겹쳐 보내기" if fm["kind"] == "로그인" else "동시 요청", raced)
         for c in d["cookies"]:
             forged = [r[2] for r in reqs if (m := re.search(re.escape(c) + r"=([^;]*)", r[4])) and m.group(1) not in issued]
             row(f"쿠키 {c}", "값 바꾸기", forged)

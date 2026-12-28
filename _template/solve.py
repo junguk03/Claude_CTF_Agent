@@ -10,7 +10,7 @@
 - 플래그 형식은 scope.md "플래그 형식"에서 읽어 응답마다 자동으로 찾는다.
 - 세션은 Burp 값을 쓰지 말고 login()처럼 흐름을 따라 새로 받는다.
 - tools/recon.py map을 돌렸으면 c.load("A") 한 줄로 그 계정 세션을 이어 쓴다(매번 다시 로그인하지 않는다).
-- 동시 요청은 c.race()만 쓴다. 한 번에 최대 20개.
+- 동시 요청은 c.race()(같은 요청 여러 개)와 c.overlap()(서로 다른 두 요청)만 쓴다. 한 번에 최대 20개.
 """
 import argparse
 import json
@@ -231,6 +231,62 @@ class Client:
             self.find_flag(r, name)
         time.sleep(self.delay)
         return [r for r in res if r is not None]
+
+    def overlap(self, change, view, n=8, step=0.005, rounds=3, fresh=None):
+        """상태를 바꾸는 요청 1개와 그 상태를 쓰는 화면 n개를 같은 세션으로 겹쳐 보낸다.
+
+        change, view: ("POST", "/경로", {"data": {...}}) 모양. view는 step초씩 늦춰 보낸다(0, step, 2*step ...).
+        fresh: 회차마다 먼저 부를 함수(다시 로그인 등). 앞 회차가 세션을 망가뜨리면 꼭 준다.
+        겹치지 않고 연 view를 기준으로 삼아 상태 코드나 길이가 다른 응답만 돌려준다. 틈은 짧고 결과가 안 남으니 응답을 본다.
+        """
+        n, rounds = max(1, min(int(n), RACE_MAX - 1)), max(1, min(int(rounds), 5))
+        full = lambda p: p if re.match(r"^https?://", p) else urljoin(self.base, p.lstrip("/"))
+        jobs = [(change, 0.0)] + [(view, i * step) for i in range(n)]
+        for (_, p, *_rest), _d in jobs[:2]:
+            if host_port(full(p)) != self.host:
+                raise ValueError(f"대상 밖 주소라 보내지 않는다: {p}")
+        odd = []
+        for rd in range(1, rounds + 1):
+            if fresh:
+                fresh()
+            b = self.req(view[0], view[1], **(view[2] if len(view) > 2 else {}))
+            base, cookies = (b.status_code, len(b.content)), self.s.cookies.get_dict()
+            res, gate = [None] * len(jobs), threading.Barrier(len(jobs))
+
+            def one(i):
+                (method, path, *kw), wait = jobs[i]
+                kw = {"timeout": 30, "allow_redirects": False, **(kw[0] if kw else {})}
+                s = requests.Session()
+                s.headers.update(self.s.headers)
+                s.cookies.update(cookies)
+                s.proxies, s.verify = self.s.proxies, self.s.verify
+                gate.wait()
+                time.sleep(wait)
+                try:
+                    res[i] = s.request(method, full(path), **kw)
+                except requests.RequestException as e:
+                    print(f"[겹침 {i}] 실패: {type(e).__name__}")
+
+            ts = [threading.Thread(target=one, args=(i,)) for i in range(len(jobs))]
+            [t.start() for t in ts]
+            [t.join() for t in ts]
+            hit = 0
+            for i, r in enumerate(res):
+                if r is None:
+                    continue
+                self.count += 1
+                request_count(1)
+                name = self.last = self.save(r, "race")
+                self.find_flag(r, name)
+                if i and (r.status_code, len(r.content)) != base:
+                    hit += 1
+                    odd.append(r)
+                    print(f"[겹침 {rd}회차 +{jobs[i][1] * 1000:.0f}ms] {r.status_code} {len(r.content)}B (기준 {base[0]} {base[1]}B) {name}")
+            print(f"[겹침 {rd}회차] 기준과 다른 응답 {hit}/{n}")
+            time.sleep(self.delay)
+            if self.found:
+                break
+        return odd
 
     def save(self, r, tag=""):
         OUT.mkdir(exist_ok=True)
