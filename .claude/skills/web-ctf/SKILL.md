@@ -89,7 +89,7 @@ cd src && docker compose up -d --build   # 또는 docker build / docker run
 
 ### B0. 정찰 도구 (항상 먼저, 저장소 루트에서)
 ```bash
-/usr/local/bin/python3 tools/recon.py map 문제폴더
+python3 tools/recon.py map 문제폴더   # requests가 있는 파이썬으로. Mac에서는 /usr/local/bin/python3
 ```
 - 2~3분 걸린다. Bash 시간 제한을 600000으로 준다. `requests`가 없다고 나오면 L07대로 파이썬을 찾는다.
 - 계정 A·B 만들기, 로그인, 화면 읽기, 내 데이터 만들기, 남의 것 열어 보기, 숨은 파라미터까지 한 번에 한다. 결과는 `recon_map.md`, 원문은 `out/`.
@@ -121,7 +121,7 @@ cd src && docker compose up -d --build   # 또는 docker build / docker run
 
 ### B0-2. 막혔을 때 (추측을 늘리기 전에)
 ```bash
-/usr/local/bin/python3 tools/recon.py coverage 문제폴더   # 요청 없음. 저장된 요청에서 안 해본 것을 센다
+python3 tools/recon.py coverage 문제폴더   # 요청 없음. 저장된 요청에서 안 해본 것을 센다
 ```
 1. **확인한 능력부터 다시 본다.** 확인된 가설이 있는데 플래그가 없으면, 그 능력이 정말 서버에서 인정됐는지 진짜 예시와 비교한다. 새 가설은 그다음이다.
 2. **보류한 가설을 다시 본다.** 보류 이유가 "단서가 없어서"였다면 그 뒤에 얻은 정보로 풀리는지 확인한다.

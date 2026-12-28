@@ -31,11 +31,13 @@ find "$name" -name .DS_Store -delete
 esc() { printf '%s' "$1" | sed -e 's/[\\&|]/\\&/g'; }
 now=$(date '+%Y-%m-%d %H:%M %Z')
 
-sed -i '' \
+# sed -i는 Mac과 리눅스에서 쓰는 법이 달라서 임시 파일을 거친다.
+sed \
   -e "s|^- 대상 주소:.*|- 대상 주소: $(esc "$target")|" \
   -e "s|^- 플래그 형식:.*|- 플래그 형식: $(esc "$fmt")|" \
   -e "s|^- 시작 시각:.*|- 시작 시각: $(esc "$now")|" \
-  "$name/scope.md"
+  "$name/scope.md" > "$name/scope.md.tmp"
+mv "$name/scope.md.tmp" "$name/scope.md"
 chmod +x "$name/solve.py" "$name/check_hypotheses.py"
 
 echo "만들었다: $name/"

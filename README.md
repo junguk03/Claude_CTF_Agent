@@ -11,6 +11,7 @@ LESSONS.md                       문제가 바뀌어도 이어지는 교훈 표 
 .claude/skills/web-ctf/SKILL.md  푸는 순서 (/web-ctf)
 .claude/skills/ctf-*/SKILL.md    취약점별 스킬 7개 (정찰 신호로 하나씩 고른다)
 tools/recon.py                   블랙박스 정찰 도구 (map, params, coverage, hidden)
+tools/windows_bench.md           윈도우(WSL)에서 공개 벤치를 돌리는 순서
 .claude/settings.json            hook 등록
 .claude/hooks/kit_hooks.py       hook 본체 (규칙 강제, 교훈 대조)
 .claude/allowed_hosts.txt        사람이 허락한 추가 호스트 (문서 사이트 등)
@@ -56,7 +57,7 @@ _template/
 ## 정찰 도구와 취약점별 스킬 (블랙박스)
 
 ```bash
-/usr/local/bin/python3 tools/recon.py map 문제이름
+python3 tools/recon.py map 문제이름   # requests가 있는 파이썬으로. Mac에서는 /usr/local/bin/python3
 ```
 
 | 명령 | 하는 일 |
