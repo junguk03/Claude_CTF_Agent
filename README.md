@@ -71,6 +71,19 @@ WebSocket, 자바스크립트로만 그리는 화면, CAPTCHA가 있는 가입�
 
 스킬: `ctf-access-control`, `ctf-auth-token`, `ctf-sqli`, `ctf-ssti-deser`, `ctf-file-ssrf`, `ctf-xss-bot`, `ctf-race-logic`.
 
+## 확인 결과
+
+내가 만든 끝난 대회(GlassHouse Christmas CTF)의 웹 문제 12개를 소스 없이 풀게 했다. 11개에서 플래그를 찾았다(2026-12-27, Sonnet 5.5).
+
+| 구분 | 문제 |
+|---|---|
+| 첫 시도에 도움 없이 찾음 (7) | deadline, mirror, gift, quote-reply, portal, staff, santa |
+| 조건이 붙음 (4) | records(키트를 고친 뒤 2차), preview(내부 주소 허용 1회), party-desk(소스 일부 제공, 중간에 모델 바뀜), ticket(마지막에 모델 바뀜) |
+| 못 찾음 (1) | review(취약점은 찾았지만 넣은 값이 틀림) |
+
+- 12개 중 10개는 풀이를 볼 수 있는 상태에서 키트를 만들었다. deadline은 문제 설명을, gift는 경로 하나를 알려 줬다. 처음 보는 문제의 성적이 아니다.
+- 답변이 모델의 안전장치에 막히면 멈춘다. 막힘을 피하려고 지시문을 바꾸지 않는다.
+
 ## 가설 관리 규칙
 
 - 근거(`src/파일:줄` 또는 `out/` 파일)가 없으면 표가 아니라 "아이디어"에 둔다.
