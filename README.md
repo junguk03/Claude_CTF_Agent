@@ -3,34 +3,54 @@
 Claude Code로 웹 CTF·워게임 문제를 풀 때 쓰는 규칙과 템플릿이다.
 에이전트가 범위를 지키고, 근거 있는 가설만 하나씩 시험하고, 진행을 파일에 남기게 만든다.
 
-## 폴더 구조
+## 파일 안내
+
+**처음 보면 이 셋만 알면 된다**
+
+| 파일 | 무엇인가 | 누가 읽나 |
+|---|---|---|
+| `README.md` | 키트 설명서 (이 파일) | 사람 |
+| `CLAUDE.md` | 항상 지키는 규칙. 이름을 바꾸면 Claude Code가 못 읽는다 | Claude (자동) |
+| `LESSONS.md` | 전에 겪은 오류와 고친 방법. 이름을 바꾸면 hook이 못 읽는다 | Claude (hook이 매 세션 자동으로 넣음) |
+
+**문제를 풀 때 쓰는 것**
 
 ```
-CLAUDE.md                        항상 지키는 규칙 (범위, 기록, 가설 관리, 공유 인프라, 계정·토큰)
-LESSONS.md                       문제가 바뀌어도 이어지는 교훈 표 (hook이 매 세션 자동으로 넣는다)
-.claude/skills/web-ctf/SKILL.md  푸는 순서 (/web-ctf)
-.claude/skills/ctf-*/SKILL.md    취약점별 스킬 7개 (정찰 신호로 하나씩 고른다)
-tools/recon.py                   블랙박스 정찰 도구 (map, params, coverage, hidden)
-tools/windows_bench.md           윈도우(WSL)에서 공개 벤치를 돌리는 순서
-.claude/settings.json            hook 등록
-.claude/hooks/kit_hooks.py       hook 본체 (규칙 강제, 교훈 대조)
-.claude/allowed_hosts.txt        사람이 허락한 추가 호스트 (문서 사이트 등)
-.claude/state/                   실패 기록·카운터 (저장소에 안 올라감)
-new.sh                           새 문제 폴더 만들기
-_template/
-  scope.md              범위 확인: 대회/워게임, 문제 페이지, 대상 주소, 규칙 원문
-  recon.md              정찰: 문서 요약, 경로, 인증, 쿠키·토큰, 플래그 위치, 신뢰 경계
-  hypotheses.md         가설 표 + 아이디어 목록
-  attempt.md            지금 하는 시험 하나 (예상 결과를 먼저 적는다)
+new.sh                새 문제 폴더 만들기
+_template/            새 문제 폴더의 원본 (new.sh가 복사한다)
+  scope.md              범위: 대회/워게임, 문제 페이지, 대상 주소, 규칙 원문
+  recon.md              정찰: 경로, 인증, 쿠키·토큰, 플래그 위치
+  hypotheses.md         가설 표
+  attempt.md            지금 하는 시험 하나
   notes.md              현재 상태, 확인된 사실, 진행 기록
   writeup.md            라이트업
-  solve.py              풀이 스크립트 (응답 원문 저장, 플래그 자동 감지, 범위 검사)
+  solve.py              요청을 보내고 응답 원문을 저장하는 스크립트
   check_hypotheses.py   가설 표 검사
-  src/                  받은 파일 (소스, Burp 기록, 문제 페이지 캡처)
-  out/                  서버 응답 원문, grep 결과
+  src/ , out/           받은 파일 , 서버 응답 원문
+tools/recon.py        블랙박스 정찰 도구 (map, params, coverage, hidden)
+tools/bench_guide.md  공개 벤치를 윈도우·칼리에서 돌리는 순서
 ```
 
-문제 폴더는 저장소에 올라가지 않는다(`.gitignore`가 허용한 파일만 올린다).
+**Claude 설정** (숨김 폴더)
+
+```
+.claude/skills/web-ctf/     푸는 순서 (/web-ctf)
+.claude/skills/ctf-*/       취약점별 스킬 7개
+.claude/hooks/, settings.json   규칙을 강제하는 hook과 등록
+.claude/allowed_hosts.txt   사람이 허락한 추가 호스트
+.claude/state/              실패 기록·카운터 (저장소에 안 올라감)
+```
+
+**내 컴퓨터에만 있는 것** (저장소에 안 올라감)
+
+| 이름 | 무엇인가 |
+|---|---|
+| `이어하기.md` | 지금 상태와 다음 할 일. 새 세션은 이것부터 읽는다 |
+| `glasshouse/` | GlassHouse 12문제 풀이 기록, 결과표, 블로그 초안 (`_먼저읽기.md`부터) |
+| `참고자료/` | 논문 해설 PDF |
+| `AGENTS.md`, `.agents/`, `.codex/` | Codex용 사본. 차례로 `CLAUDE.md`, 스킬, hook과 같은 내용이다. Codex를 안 쓰면 없어도 된다 |
+
+문제 폴더도 저장소에 올라가지 않는다(`.gitignore`가 허용한 파일만 올린다). 다 푼 문제는 `glasshouse/`처럼 대회 이름 폴더로 옮긴다. 루트에 남은 문제 폴더 중 가장 최근 것의 `notes.md`가 새 세션에 자동으로 들어가기 때문이다.
 
 ## 쓰는 법
 
