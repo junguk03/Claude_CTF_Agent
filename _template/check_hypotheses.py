@@ -7,11 +7,14 @@
   (1) 근거 칸이 빈 행
   (2) 상태가 확인·기각인데 증거 칸에 out/ 또는 src/ 경로가 없는 행
   (3) 근거·증거 칸의 out/·src/ 경로가 실제로 없는 행
+  (4) 처음 적힐 때부터 확인·기각인 행 (시험 전에 적지 않았다). 증거 칸에 "(사후)"를 적어야 통과한다
   (+) 상태 값이 정해진 것(대기/시험중/확인/기각/보류)이 아닌 행
 문제가 있으면 종료 코드 1, 없으면 0.
 """
+import json
 import re
 import sys
+import time
 from pathlib import Path
 
 NEED_COLS = ["ID", "가설", "근거", "상태", "증거"]
@@ -66,6 +69,11 @@ def main():
     col = {name: head.index(name) for name in head}
 
     problems, rows = [], 0
+    log = base / "out" / ".hyp_seen.json"               # 가설이 처음 적힌 때와 그때의 상태
+    try:
+        seen = json.loads(log.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        seen = {}
     for i in range(hi + 1, len(lines)):
         line = lines[i]
         if not line.strip().startswith("|"):
@@ -91,12 +99,19 @@ def main():
         ev_paths = PATH_RE.findall(get("증거"))
         if state in DONE and not ev_paths:
             problems.append(f"{where}: 상태가 {state}인데 증거 칸에 out/ 또는 src/ 경로가 없다")
+        if get("ID") not in EMPTY:
+            s = seen.setdefault(rid, {"first": time.strftime("%Y-%m-%d %H:%M:%S"), "state": state})
+            if s["state"] in DONE and "(사후)" not in get("증거"):
+                problems.append(f"{where}: 처음부터 '{s['state']}'로 적혔다. 시험 전에 '대기'나 '시험중'으로 먼저 적는다. "
+                                "이미 끝난 시험이면 증거 칸에 (사후)를 붙인다")
         for name in ("근거", "증거"):
             for p in PATH_RE.findall(get(name)):
                 cp = clean_path(p)
                 if not found(base, cp):
                     problems.append(f"{where}: {name} 칸의 파일이 없다: {cp}")
 
+    if log.parent.is_dir():
+        log.write_text(json.dumps(seen, ensure_ascii=False, indent=1), encoding="utf-8")
     for p in problems:
         print(p)
     print(f"검사 {rows}행, 문제 {len(problems)}개")

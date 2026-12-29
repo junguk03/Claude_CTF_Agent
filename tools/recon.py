@@ -1028,6 +1028,15 @@ class Recon:
         ck = re.search(r"(?mi)^cookie: (.*)$", hdr)
         return method, shape(u.path or "/"), path.name, vals, ck.group(1) if ck else "", u.path
 
+    def confirmed(self, reqs):
+        """상태가 '확인'인 가설의 근거·증거에 적힌 out/ 번호를 'POST /login' 모양으로 바꾼다."""
+        f = self.dir / "hypotheses.md"
+        if not f.exists():
+            return set()
+        rows = [l for l in f.read_text(encoding="utf-8").splitlines() if re.search(r"\|\s*확인\s*\|", l)]
+        nums = {int(n) for l in rows for n in re.findall(r"out/(\d{3,})", l)}
+        return {f"{r[0]} {r[1]}" for r in reqs if int(r[2].split("_", 1)[0]) in nums}
+
     def coverage(self):
         f = self.m.OUT / "recon.json"
         if not f.exists():
@@ -1088,7 +1097,12 @@ class Recon:
             row(f"쿠키 {c}", "값 바꾸기", forged)
         print(f"지금까지 보낸 요청 {self.m.request_count()}회 (Client로 보낸 것만)")
         print(f"안 해본 것 {len(todo)}개 (저장된 요청 {len(reqs)}개 기준. 값의 모양으로 분류했으니 '함'도 원문을 확인한다)")
-        print("\n".join("- " + x for x in todo))
+        first = [x for x in todo if any(x.startswith(k + " ") for k in self.confirmed(reqs))]
+        if first:
+            print(f"\n먼저 할 것 {len(first)}개 (확인한 가설의 증거가 나온 화면. 새 가설을 세우기 전에 하거나, 안 하는 이유를 notes.md에 적는다)")
+            print("\n".join("- " + x for x in first))
+            print("\n그다음")
+        print("\n".join("- " + x for x in todo if x not in first))
         print(f"\n해본 것 {len(done)}개")
         print("\n".join("- " + x for x in done))
 

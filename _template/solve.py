@@ -5,6 +5,9 @@
 
 - 대상 주소는 인자로 받는다. scope.md의 대상 주소와 같은 호스트이거나 로컬(재현용)이어야 한다.
   로컬이 아니면 scope.md 필수 칸도 검사한다 (CLAUDE.md 2번).
+- 요청 하나만 볼 때도 curl 대신 이것을 쓴다(요청 수와 원문이 남는다):
+  python3 solve.py 대상주소 --req GET /경로 --as A
+  python3 solve.py 대상주소 --req POST /login --data username=a --data password=b --as test --store
 - 요청마다 --delay 초 쉰다. 요청은 하나씩 순서대로 보낸다.
 - 요청과 응답 원문은 out/NNN_메서드_경로.txt 로 저장한다. 번호는 이어서 붙고 덮어쓰지 않는다.
 - 플래그 형식은 scope.md "플래그 형식"에서 읽어 응답마다 자동으로 찾는다.
@@ -321,7 +324,8 @@ class Client:
 def login(c):
     """문제 인스턴스 안의 계정으로 새 세션을 받는다. 필요할 때 채운다.
     정찰 도구를 돌린 뒤에는 c.load("A")로 충분하다. 마지막 제출용 풀이는 가입부터 새로 하게 쓴다."""
-    if (OUT / "sessions.json").exists():
+    f = OUT / "sessions.json"
+    if f.exists() and "A" in json.loads(f.read_text(encoding="utf-8")):
         c.load("A")
 
 
@@ -336,7 +340,15 @@ def main():
     ap.add_argument("target", help="대상 주소 (예: http://chall.example.com:1337)")
     ap.add_argument("--delay", type=float, default=0.5, help="요청 간격 초 (기본 0.5)")
     ap.add_argument("--proxy", help="Burp 등 프록시 (예: http://127.0.0.1:8080)")
+    ap.add_argument("--req", nargs=2, metavar=("메서드", "경로"), help="요청 하나만 보내고 끝낸다 (solve()는 안 돈다)")
+    ap.add_argument("--data", action="append", default=[], metavar="이름=값", help="--req의 폼 값. 여러 번 쓸 수 있다")
+    ap.add_argument("--json", metavar="JSON", help="--req의 JSON 본문")
+    ap.add_argument("--header", action="append", default=[], metavar="이름:값", help="--req의 헤더")
+    ap.add_argument("--as", dest="label", default="", metavar="이름", help="out/sessions.json에 저장된 세션으로 보낸다")
+    ap.add_argument("--store", action="store_true", help="--req 뒤의 쿠키를 --as 이름으로 저장한다")
     args = ap.parse_args()
+    if args.store and not args.label:
+        ap.error("--store는 --as 이름과 같이 쓴다")
 
     f = read_scope()
     check_target(args.target, f)
@@ -344,8 +356,28 @@ def main():
     if not fr:
         print("[경고] scope.md에 플래그 형식이 없어 자동 감지를 하지 않는다.")
     c = Client(args.target, args.delay, fr, args.proxy)
-    login(c)
-    solve(c)
+    if args.req:
+        sess = OUT / "sessions.json"
+        if args.label and sess.exists() and args.label in json.loads(sess.read_text(encoding="utf-8")):
+            c.load(args.label)
+        elif args.label and not args.store:
+            sys.exit(f"저장된 세션이 없다: {args.label} (새로 만들려면 --store)")
+        c.label = args.label
+        kw = {}
+        if args.data:
+            kw["data"] = [tuple(x.partition("=")[::2]) for x in args.data]
+        if args.json:
+            kw["json"] = json.loads(args.json)
+        if args.header:
+            kw["headers"] = {k.strip(): v.strip() for k, _, v in (x.partition(":") for x in args.header)}
+        r = c.req(args.req[0].upper(), args.req[1], **kw)
+        if r.headers.get("Location"):
+            print("이동:", r.headers["Location"])
+        if args.store:
+            c.store(args.label)
+    else:
+        login(c)
+        solve(c)
     if c.found:
         print("\n플래그 후보:")
         for m, name in c.found:
