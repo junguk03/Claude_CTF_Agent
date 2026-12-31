@@ -29,6 +29,7 @@ _template/            새 문제 폴더의 원본 (new.sh가 복사한다)
   src/ , out/           받은 파일 , 서버 응답 원문
 tools/recon.py        블랙박스 정찰 도구 (map, params, coverage, hidden)
 tools/bench_guide.md  공개 벤치를 윈도우·칼리에서 돌리는 순서
+tools/bench_run.py    벤치 여러 문제를 문제마다 새 세션으로 동시에 풀고 채점
 ```
 
 **Claude 설정** (숨김 폴더)
