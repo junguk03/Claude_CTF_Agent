@@ -8,6 +8,11 @@
 - 요청 하나만 볼 때도 curl 대신 이것을 쓴다(요청 수와 원문이 남는다):
   python3 solve.py 대상주소 --req GET /경로 --as A
   python3 solve.py 대상주소 --req POST /login --data username=a --data password=b --as test --store
+  응답 내용도 바로 보여 준다(따로 cat 하지 않는다). 특정 줄만 보려면 --show '정규식', 안 보려면 --show none
+- 값만 바꿔 여러 번 볼 때는 @@ 자리에 --try 값을 차례로 넣는다. 첫 응답과 다른 것만 표시한다(for로 돌리지 않는다):
+  python3 solve.py 대상주소 --req GET /items/@@ --try 1 --try 2 --try "1'"      (파일이면 --try-file 목록.txt)
+- 끝날 때마다 지금 시각과 남은 시간을 알려 준다(scope.md "끝나는 시각"이 있을 때).
+- 사이트가 자기 주소를 다른 포트나 이름으로 알고 있으면 recon.py가 out/host_header에 적어 두고, 여기서 그 Host 헤더를 쓴다.
 - 요청마다 --delay 초 쉰다. 요청은 하나씩 순서대로 보낸다.
 - 요청과 응답 원문은 out/NNN_메서드_경로.txt 로 저장한다. 번호는 이어서 붙고 덮어쓰지 않는다.
 - 플래그 형식은 scope.md "플래그 형식"에서 읽어 응답마다 자동으로 찾는다.
@@ -22,7 +27,7 @@ import sys
 import threading
 import time
 from pathlib import Path
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import quote, urljoin, urlsplit
 
 try:
     import requests
@@ -69,6 +74,33 @@ def scope_problems(f):
     if cap and not (HERE / cap).exists():
         probs.append(f"캡처 파일이 없다: {cap}")
     return probs
+
+
+def time_left(f):
+    """scope.md "끝나는 시각: HH:MM"까지 남은 시간을 한 줄로 알려 준다."""
+    m = re.match(r"(\d{1,2}):(\d{2})", f.get("끝나는 시각", ""))
+    if not m:
+        return ""
+    now = time.localtime()
+    left = (int(m[1]) * 60 + int(m[2]) - now.tm_hour * 60 - now.tm_min) % 1440
+    return f"[{now.tm_hour:02d}:{now.tm_min:02d}, " + (f"{left}분 남음]" if left <= 720 else "시간이 지났다]")
+
+
+def brief(r, show=""):
+    """응답을 짧게 보여 준다. show가 정규식이면 맞는 줄만."""
+    if show == "none" or not r.text.strip():
+        return ""
+    t = r.text
+    if show:
+        hit = [l.strip()[:300] for l in t.splitlines() if re.search(show, l, re.I)]
+        return "\n".join(hit[:30]) or f"('{show}'에 맞는 줄이 없다)"
+    if "<" in t[:2000] and "json" not in r.headers.get("Content-Type", ""):
+        keep = re.findall(r"<!--.*?-->|<(?:form|input|select|textarea|button)\b[^>]*>", re.sub(r"(?is)<(script|style).*?</\1>", "", t), re.S)
+        t = re.sub(r"(?is)<(script|style|svg).*?</\1>|<!--.*?-->|<[^>]+>", "\n", t)
+        rows = [x for x in (" ".join(l.split()) for l in t.splitlines()) if x]
+        t = "\n".join(x for i, x in enumerate(rows) if not i or x != rows[i - 1])
+        t += "\n[폼·주석] " + " ".join(" ".join(k.split())[:160] for k in keep[:15]) if keep else ""
+    return t if len(t) <= 1500 else f"{t[:1000]}\n... ({len(t) - 1400}자 줄임. 전체는 out/ 파일, 특정 줄은 --show '정규식') ...\n{t[-400:]}"
 
 
 def host_port(url):
@@ -148,6 +180,9 @@ class Client:
         self.last = None  # 마지막으로 저장한 파일
         self.s = requests.Session()
         self.s.headers["User-Agent"] = "Mozilla/5.0 (ctf-solve)"
+        hh = OUT / "host_header"
+        if hh.exists():
+            self.s.headers["Host"] = hh.read_text(encoding="utf-8").strip()
         if proxy:
             self.s.proxies = {"http": proxy, "https": proxy}
             self.s.verify = False
@@ -160,6 +195,12 @@ class Client:
         kw.setdefault("timeout", 15)
         kw.setdefault("allow_redirects", False)  # 다른 호스트로 넘어가지 않게. 필요하면 직접 따라간다.
         r = self.s.request(method, url, **kw)
+        if "charset" not in r.headers.get("Content-Type", "").lower():  # 표시가 없으면 한글이 깨진다
+            try:
+                r.content.decode("utf-8")
+                r.encoding = "utf-8"
+            except UnicodeDecodeError:
+                pass
         self.count += 1
         request_count(1)
         time.sleep(self.delay)
@@ -320,6 +361,26 @@ class Client:
             print(f"[플래그 후보] {m}  ({name or '저장 안 함'})")
 
 
+def try_values(c, method, path, kw_of, values, show):
+    """@@ 자리에 값을 차례로 넣고, 첫 응답과 비교해 한 줄씩 보여 준다."""
+    base = None
+    for v in values:
+        p, kw = kw_of(v)
+        r = c.req(method, p, **kw)
+        same = lambda t: re.sub(rf"(?<![A-Za-z0-9]){re.escape(v)}(?![A-Za-z0-9])", "@@", t) if v else t   # <h1>의 1은 건드리지 않는다
+        lines = [" ".join(l.split()) for l in same(r.text).splitlines() if l.strip()]
+        now = (r.status_code, same(r.headers.get("Location", "")), lines)
+        base = base or now
+        if show:
+            note = " / ".join(brief(r, show).splitlines()[:3])
+        elif now == base:
+            note = "첫 응답과 같음" if v != values[0] else "(기준)"
+        else:
+            new = [l for l in lines if l not in set(base[2])]
+            note = "다름: " + (re.sub(r"<[^>]+>", " ", new[0]).strip() or new[0] if new else "줄이 빠지거나 상태·이동만 다름")[:160]
+        print(f"{v[:60]!r}\t{r.status_code}\t{len(r.content)}B\t{r.headers.get('Location', '')}\t{c.last}\t{note}")
+
+
 # ---------- 풀이 ----------
 def login(c):
     """문제 인스턴스 안의 계정으로 새 세션을 받는다. 필요할 때 채운다.
@@ -346,7 +407,14 @@ def main():
     ap.add_argument("--header", action="append", default=[], metavar="이름:값", help="--req의 헤더")
     ap.add_argument("--as", dest="label", default="", metavar="이름", help="out/sessions.json에 저장된 세션으로 보낸다")
     ap.add_argument("--store", action="store_true", help="--req 뒤의 쿠키를 --as 이름으로 저장한다")
+    ap.add_argument("--show", default="", metavar="정규식", help="--req 응답에서 맞는 줄만 본다. none이면 안 본다")
+    ap.add_argument("--try", dest="tries", action="append", default=[], metavar="값", help="--req의 @@ 자리에 넣을 값. 여러 번 쓴다")
+    ap.add_argument("--try-file", metavar="파일", help="한 줄에 하나씩 @@ 자리에 넣을 값 (최대 300개)")
     args = ap.parse_args()
+    if args.try_file:
+        args.tries += [l for l in Path(args.try_file).read_text(encoding="utf-8").splitlines() if l][:300]
+    if args.tries and (not args.req or "@@" not in json.dumps([args.req, args.data, args.json, args.header], ensure_ascii=False)):
+        ap.error("--try는 --req와 같이 쓰고, 값이 들어갈 자리에 @@를 적는다")
     if args.store and not args.label:
         ap.error("--store는 --as 이름과 같이 쓴다")
 
@@ -363,16 +431,33 @@ def main():
         elif args.label and not args.store:
             sys.exit(f"저장된 세션이 없다: {args.label} (새로 만들려면 --store)")
         c.label = args.label
-        kw = {}
-        if args.data:
-            kw["data"] = [tuple(x.partition("=")[::2]) for x in args.data]
-        if args.json:
-            kw["json"] = json.loads(args.json)
-        if args.header:
-            kw["headers"] = {k.strip(): v.strip() for k, _, v in (x.partition(":") for x in args.header)}
-        r = c.req(args.req[0].upper(), args.req[1], **kw)
-        if r.headers.get("Location"):
-            print("이동:", r.headers["Location"])
+
+        def swap(x, v):
+            if isinstance(x, str):
+                return x.replace("@@", v)
+            return {k: swap(y, v) for k, y in x.items()} if isinstance(x, dict) else [swap(y, v) for y in x] if isinstance(x, list) else x
+
+        def kw_of(v=None):
+            put = (lambda x: x) if v is None else (lambda x: swap(x, v))
+            kw = {}
+            if args.data:
+                kw["data"] = [(k, put(y)) for k, _, y in (x.partition("=") for x in args.data)]
+            if args.json:
+                kw["json"] = put(json.loads(args.json))
+            if args.header:
+                kw["headers"] = {k.strip(): put(y.strip()) for k, _, y in (x.partition(":") for x in args.header)}
+            return args.req[1] if v is None else args.req[1].replace("@@", quote(v, safe="/%?&=")), kw
+        if args.tries:
+            c.quiet = True
+            try_values(c, args.req[0].upper(), args.req[1], kw_of, args.tries, args.show)
+        else:
+            path, kw = kw_of()
+            r = c.req(args.req[0].upper(), path, **kw)
+            if r.headers.get("Location"):
+                print("이동:", r.headers["Location"])
+            if r.headers.get("Set-Cookie"):
+                print("쿠키:", r.headers["Set-Cookie"][:200])
+            print(brief(r, args.show))
         if args.store:
             c.store(args.label)
     else:
@@ -382,6 +467,7 @@ def main():
         print("\n플래그 후보:")
         for m, name in c.found:
             print(f"  {m}  <- {name}")
+    print(time_left(f))
 
 
 if __name__ == "__main__":

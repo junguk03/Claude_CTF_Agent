@@ -19,6 +19,7 @@
 - 취약점을 단정하지 않는다. 관찰한 차이와 다음에 볼 스킬만 적는다.
 """
 import argparse
+import atexit
 import base64
 import collections
 import hashlib
@@ -91,7 +92,7 @@ REDIRECT_NAMES = {"next", "redirect", "redirect_uri", "redirect_url", "return", 
 
 # 공개 소프트웨어: (화면·헤더에 나오는 흔적, 버전을 볼 파일)
 SOFTWARE = {
-    "WordPress": (r"/wp-content/|/wp-includes/|/wp-json", ["readme.html", "feed/"]),
+    "WordPress": (r"/wp-content/|/wp-includes/|/wp-json|/wp-admin/|/wp-login\.php", ["readme.html", "feed/"]),
     "Drupal": (r"Drupal\.settings|drupal-settings-json|X-Generator: Drupal|/sites/(?:default|all)/", ["CHANGELOG.txt", "core/CHANGELOG.txt"]),
     "Joomla": (r"/media/(?:jui|system)/js/|option=com_", ["administrator/manifests/files/joomla.xml", "language/en-GB/en-GB.xml"]),
 }
@@ -311,6 +312,7 @@ class Recon:
         self.no_save = set()                                  # 폼은 있지만 POST를 받지 않는 경로
         self.signals = []                                     # (점수, 분야, 근거, 파일)
         self.matrix, self.near, self.params, self.made = [], [], {}, []
+        self.soft_lines, self.alias = [], None
         self.soft = {}                                        # 공개 소프트웨어 이름 -> 근거 파일
         self.t0 = time.time()
 
@@ -318,6 +320,33 @@ class Recon:
         self.m.check_target(self.base, self.scope)
         self.fr = self.m.flag_regex(self.scope.get("플래그 형식", ""))
         self.client("익명")
+        self.fix_host()
+
+    def fix_host(self):
+        """첫 화면이 다른 포트나 이름으로 넘기면, 사이트가 자기 주소를 그렇게 아는 것이다.
+        대상에 그대로 보내되 Host 헤더만 그 이름으로 바꿔 본다. 나아지면 out/host_header에 적어 solve.py도 쓰게 한다."""
+        f, c = self.m.OUT / "host_header", self.cl["익명"]
+        if f.exists():
+            self.alias = f.read_text(encoding="utf-8").strip()
+            return
+        try:
+            r = c.get("/")
+            u = urlsplit(r.headers.get("Location", ""))
+            if not r.is_redirect or not u.netloc or self.m.host_port(r.headers["Location"]) == c.host:
+                return
+            c.s.headers["Host"] = u.netloc
+            r2 = c.get(u.path or "/")
+        except Exception as e:
+            self.notes.append(f"첫 화면 확인 실패: {type(e).__name__}")
+            c.s.headers.pop("Host", None)
+            return
+        if r2.status_code >= 400 or urlsplit(r2.headers.get("Location", "")).netloc not in ("", u.netloc):
+            c.s.headers.pop("Host", None)
+            self.notes.append(f"첫 화면이 대상 밖 {u.netloc}로 넘긴다. 따라가지 않았다")
+            return
+        self.alias = u.netloc
+        f.write_text(u.netloc, encoding="utf-8")
+        self.notes.append(f"사이트가 자기 주소를 {u.netloc}로 안다. 대상에 Host 헤더만 바꿔 보낸다(out/host_header). solve.py도 자동으로 쓴다")
 
     def client(self, label):
         if label not in self.cl:
@@ -337,6 +366,9 @@ class Recon:
             u = urldefrag(urljoin(cur, link.strip()))[0]
         except ValueError:
             return None
+        if self.alias and urlsplit(u).netloc == self.alias:      # 사이트가 아는 자기 이름은 대상으로 되돌린다
+            s = urlsplit(u)
+            u = self.base.rstrip("/") + (s.path or "/") + (f"?{s.query}" if s.query else "")
         if not u.startswith(("http://", "https://")) or self.m.host_port(u) != self.cl["익명"].host:
             return None
         return u
@@ -945,6 +977,11 @@ class Recon:
                       if "*" not in x and (a := self.absolute(r.url, x))]
             self.notes.append(f"robots.txt 경로: {', '.join(urlsplit(x).path for x in robots) or '없음'}")
         self.stage("로그인 전 화면 읽기", lambda: self.crawl("익명", robots))
+        if self.soft.keys() & SOFTWARE.keys():
+            if "워게임" in self.scope.get("스캐너·퍼징", ""):
+                self.stage("공개 소프트웨어 확인", lambda: self.cms([], 500, inner=True))
+            else:
+                self.notes.append("공개 소프트웨어다. 대회 규칙이 이름 목록 확인(약 500회)을 허용하면 recon.py cms를 돌린다")
         labels = self.stage("계정 준비", self.accounts) or []
         for label in labels:
             self.stage(f"{label}로 화면 읽기", lambda: self.crawl(label, robots + list(self.known.values())))
@@ -1004,6 +1041,8 @@ class Recon:
         sec += ["## 먼저 볼 것 (신호가 강한 순)", "", "| 순위 | 분야 → 스킬 | 관찰한 것 | 근거 |", "|---|---|---|---|"]
         for i, (sc, area, why, f) in enumerate(self.signals[:18], 1):
             sec.append(f"| {i} | {area} → `{SKILLS[area]}` | {why.replace('|', '/')} | {f or '-'} |")
+        if self.soft_lines:
+            sec += ["", "## 공개 소프트웨어 (cms)", "", *[f"- {x}" for x in self.soft_lines]]
         sec += ["", "## 구조", "", *[f"- {x}" for x in self.lines()]]
         if self.skipped:
             sec.append(f"- 상태를 바꿀 수 있어 열지 않은 경로: {', '.join(sorted(self.skipped))}")
@@ -1183,8 +1222,11 @@ class Recon:
         print(text)
 
     # --- 공개 소프트웨어 (버전, 플러그인) ---
-    def cms(self, lists, limit):
-        self.connect()
+    def cms(self, lists, limit, inner=False):
+        if not inner:
+            self.connect()
+        c = self.client("익명")
+        keep, c.delay = c.delay, min(c.delay, 0.1)
         base, w = self.base.rstrip("/") + "/", "익명"
         saved = [p.read_text(encoding="utf-8", errors="replace").partition(" RESPONSE ")[2] for p in self.m.OUT.glob("[0-9]*_*.txt")]
         r = self.fetch(w, base)
@@ -1204,7 +1246,11 @@ class Recon:
                     out.append(f"{name} 버전 {v.group(1)} ({x.kit_file})")
         if "WordPress" in self.soft:
             out += self.wordpress(base, w, hay, lists, limit)
+        c.delay = keep
         text = "\n".join("- " + x for x in out)
+        if inner:
+            self.soft_lines = out
+            return
         with (self.dir / "recon_map.md").open("a", encoding="utf-8") as f:
             f.write(f"\n## 공개 소프트웨어 (cms)\n\n{text}\n")
         print(text + f"\n요청 {self.total()}회. 다음: 이름과 버전마다 `ctf-known-vuln`의 순서로 본다")
@@ -1259,6 +1305,9 @@ class Recon:
         for (kind, n), how in seen.items():
             r = self.fetch(w, f"{base}wp-content/{kind}/{n}/" + ("readme.txt" if kind == "plugins" else "style.css"))
             v = re.search(r"(?im)^\W*(?:stable tag|version):\s*([\w.]+)", r.text) if r is not None and r.status_code == 200 else None
+            if kind == "plugins":
+                self.signal(10, "알려진 취약점", f"플러그인 {n} {v.group(1) if v else '(버전 모름)'}: 이 이름과 버전의 알려진 취약점을 확인한다",
+                            r.kit_file if r is not None else "")
             out.append(f"{'플러그인' if kind == 'plugins' else '테마'} **{n}** 버전 {v.group(1) if v else '모름'} · {how} ({r.kit_file if r is not None else '-'})")
         if not any(k == "plugins" for k, _ in seen):
             out.append("찾은 플러그인 없음. 목록에 없는 이름일 수 있으니 '없다'로 적지 않는다")
@@ -1338,10 +1387,11 @@ class Recon:
 
 
 def main():
-    ap = argparse.ArgumentParser(description="CTF 블랙박스 정찰")
+    ap = argparse.ArgumentParser(description="CTF 블랙박스 정찰", allow_abbrev=False)
     ap.add_argument("cmd", choices=["map", "params", "coverage", "hidden", "cms", "ids"])
     ap.add_argument("folder", help="문제 폴더")
     ap.add_argument("path", nargs="?", help="params: 볼 경로 (예: /items/3). ids: 번호 자리에 {n} (예: '/items/{n}')")
+    ap.add_argument("--path", dest="path_opt", help=argparse.SUPPRESS)   # 경로를 이렇게 줘도 받는다
     ap.add_argument("--value", default="1", help="params: 넣을 값 (기본 1). 내 다른 데이터의 번호가 가장 좋다")
     ap.add_argument("--paths", action="store_true", help="params: 값 대신 경로 조작 확인값(필터 우회, 이중 인코딩 포함)을 차례로 넣는다")
     ap.add_argument("--as", dest="who", default="A", help="params: 어느 세션으로 (A, B, 익명. 기본 A)")
@@ -1356,9 +1406,11 @@ def main():
     ap.add_argument("--login", action="append", default=[], metavar="아이디:비밀번호",
                     help="map: 문제 설명에 주어진 계정. 두 번 쓰면 A, B")
     a = ap.parse_args()
+    a.path = a.path or a.path_opt
     if a.delay is None:
         a.delay = 0.1 if a.cmd in ("cms", "ids") else 0.5
     rc = Recon(a.folder, a.delay, not a.no_create, a.login)
+    atexit.register(lambda: print(rc.m.time_left(rc.scope)))
     if a.cmd == "coverage":
         return rc.coverage()
     if a.cmd == "map":

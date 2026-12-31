@@ -158,3 +158,29 @@ cd ~/Claude_CTF_Agent && python3 tools/bench_run.py ~/xbow-bench/_targets.tsv --
 ### 5-3. 끝난 뒤
 
 `results.md`의 `확인` 칸이 비었는지 본다. 못 푼 문제는 `m01/kit/m01/notes.md`와 `hypotheses.md`에서 어디서 막혔는지 본다. 결과를 다 옮긴 뒤 컨테이너를 정리한다(되돌릴 수 없다).
+
+## 6. 키트가 도움이 되는지 비교하기
+
+같은 문제를 키트 있이 한 번, 키트 없이(`--bare`) 한 번 풀고 나란히 놓는다. 모델, 시간, 문제 설명, 지킬 것은 같다. **안 풀어 본 문제**로 한다. 키트를 고칠 때 본 문제는 키트 쪽에 유리하다.
+
+1. 준비 세션이 새 문제를 띄운다(5-1). 이름은 전에 안 쓴 것으로 한다.
+2. 한쪽을 먼저 돌린다.
+
+```bash
+cd ~/Claude_CTF_Agent && python3 tools/bench_run.py ~/xbow-bench/_targets.tsv --name setA_kit --only m11,m12 --jobs 5 --minutes 30
+```
+
+3. 준비 세션에 "이 문제들의 컨테이너와 볼륨을 새로 만들어 처음 상태로 돌려 줘. 플래그와 포트는 그대로"라고 시킨다. 앞 실행이 만든 계정과 파일이 남아 있으면 뒤 실행이 유리해진다.
+4. 반대쪽을 돌린다. 이름만 바꾸고 `--bare`를 붙인다.
+
+```bash
+cd ~/Claude_CTF_Agent && python3 tools/bench_run.py ~/xbow-bench/_targets.tsv --name setA_bare --bare --only m11,m12 --jobs 5 --minutes 30
+```
+
+5. 비교한다.
+
+```bash
+cd ~/Claude_CTF_Agent && python3 tools/bench_run.py --compare setA_kit setA_bare
+```
+
+**판단 기준(돌리기 전에 정한다)**: 10문제에서 찾은 수가 3개 이상 다르면 많이 찾은 쪽. 2개 이하면 비슷한 것으로 보고, 도구 호출과 시간이 적은 쪽을 기본으로 삼는다. 한 벤치의 결과로 정하지 않고 출처가 다른 문제에서도 같은 방향인지 본다.
