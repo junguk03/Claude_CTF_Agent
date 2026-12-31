@@ -27,7 +27,7 @@ _template/            새 문제 폴더의 원본 (new.sh가 복사한다)
   solve.py              요청을 보내고 응답 원문을 저장하는 스크립트
   check_hypotheses.py   가설 표 검사
   src/ , out/           받은 파일 , 서버 응답 원문
-tools/recon.py        블랙박스 정찰 도구 (map, params, coverage, hidden)
+tools/recon.py        블랙박스 정찰 도구 (map, params, coverage, hidden, cms, ids)
 tools/bench_guide.md  공개 벤치를 윈도우·칼리에서 돌리는 순서
 tools/bench_run.py    벤치 여러 문제를 문제마다 새 세션으로 동시에 풀고 채점
 ```
@@ -36,7 +36,7 @@ tools/bench_run.py    벤치 여러 문제를 문제마다 새 세션으로 동�
 
 ```
 .claude/skills/web-ctf/     푸는 순서 (/web-ctf)
-.claude/skills/ctf-*/       취약점별 스킬 7개
+.claude/skills/ctf-*/       취약점별 스킬 8개
 .claude/hooks/, settings.json   규칙을 강제하는 hook과 등록
 .claude/allowed_hosts.txt   사람이 허락한 추가 호스트
 .claude/state/              실패 기록·카운터 (저장소에 안 올라감)
@@ -87,11 +87,13 @@ python3 tools/recon.py map 문제이름   # requests가 있는 파이썬으로. 
 | `params` | 한 경로의 숨은 파라미터만 다시 찾기. `--paths`를 붙이면 경로 조작값을 필터 우회 방식별로 넣는다 |
 | `coverage` | 저장된 요청에서 입력 × 시험 종류를 세어 안 해본 것 출력 (요청 없음) |
 | `hidden` | 찾은 화면에서 답이 없을 때 흔한 경로 이름 확인 (약 180회) |
+| `cms` | 워드프레스 같은 공개 소프트웨어의 버전, 플러그인, 사용자 찾기. 플러그인 이름은 컴퓨터에 깔린 metasploit·nmap 목록을 쓰거나 `--list 파일`로 준다 |
+| `ids` | 번호를 차례로 열어 모양이 다른 응답만 추린다. 끊기면 이어서 한다 (1000개에 약 2분) |
 
 `map`은 계정과 데이터를 만든다. 계정이 주어진 문제는 `--login 아이디:비밀번호`, 만들지 않으려면 `--no-create`.
 WebSocket, 자바스크립트로만 그리는 화면, CAPTCHA가 있는 가입은 못 본다.
 
-스킬: `ctf-access-control`, `ctf-auth-token`, `ctf-sqli`, `ctf-ssti-deser`, `ctf-file-ssrf`, `ctf-xss-bot`, `ctf-race-logic`.
+스킬: `ctf-access-control`, `ctf-auth-token`, `ctf-sqli`, `ctf-ssti-deser`, `ctf-file-ssrf`, `ctf-xss-bot`, `ctf-race-logic`, `ctf-known-vuln`.
 
 ## 확인 결과
 

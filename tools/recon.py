@@ -7,6 +7,8 @@
   python3 tools/recon.py params   문제폴더 /경로 --paths     파일을 다루는 경로: 경로 조작값을 우회 방식별로 넣는다
   python3 tools/recon.py coverage 문제폴더   저장된 요청을 읽어 입력 × 시험 종류 중 안 해본 것을 출력 (요청 없음)
   python3 tools/recon.py hidden   문제폴더   찾은 경로에서 답이 없을 때만: 흔한 경로 이름 확인
+  python3 tools/recon.py cms      문제폴더   워드프레스 같은 공개 소프트웨어: 버전, 플러그인, 테마 찾기
+  python3 tools/recon.py ids      문제폴더 '/x/{n}' --from 1 --to 300   번호를 차례로 열어 모양이 다른 응답만 추린다
 
 원칙
 - 0.5초 간격이면 map은 보통 2~3분 걸린다. 단계마다 recon_map.md를 다시 써서 끊겨도 그때까지의 결과가 남는다.
@@ -87,7 +89,19 @@ LOOKS = set("primary secondary info error success warning danger light dark sm m
             "active disabled block inline left right center top bottom title body header footer item link icon text label".split())
 REDIRECT_NAMES = {"next", "redirect", "redirect_uri", "redirect_url", "return", "return_to", "returnurl", "continue", "dest", "goto"}
 
+# 공개 소프트웨어: (화면·헤더에 나오는 흔적, 버전을 볼 파일)
+SOFTWARE = {
+    "WordPress": (r"/wp-content/|/wp-includes/|/wp-json", ["readme.html", "feed/"]),
+    "Drupal": (r"Drupal\.settings|drupal-settings-json|X-Generator: Drupal|/sites/(?:default|all)/", ["CHANGELOG.txt", "core/CHANGELOG.txt"]),
+    "Joomla": (r"/media/(?:jui|system)/js/|option=com_", ["administrator/manifests/files/joomla.xml", "language/en-GB/en-GB.xml"]),
+}
+# 이 컴퓨터에 깔린 도구의 목록을 쓴다. 특정 문제에 맞춘 이름은 키트에 적지 않는다. 앞의 것이 먼저다.
+WP_LISTS = ["/usr/share/metasploit-framework/data/wordlists/wp-exploitable-plugins.txt",
+            "/opt/metasploit-framework/embedded/framework/data/wordlists/wp-exploitable-plugins.txt",
+            "/usr/share/nmap/nselib/data/wp-plugins.lst"]
+
 SKILLS = {
+    "알려진 취약점": "ctf-known-vuln",
     "접근 제어": "ctf-access-control", "인증·토큰": "ctf-auth-token", "SQLi": "ctf-sqli",
     "SSTI·역직렬화": "ctf-ssti-deser", "파일·SSRF": "ctf-file-ssrf", "XSS·봇": "ctf-xss-bot",
     "레이스·로직": "ctf-race-logic",
@@ -297,6 +311,7 @@ class Recon:
         self.no_save = set()                                  # 폼은 있지만 POST를 받지 않는 경로
         self.signals = []                                     # (점수, 분야, 근거, 파일)
         self.matrix, self.near, self.params, self.made = [], [], {}, []
+        self.soft = {}                                        # 공개 소프트웨어 이름 -> 근거 파일
         self.t0 = time.time()
 
     def connect(self):
@@ -350,6 +365,7 @@ class Recon:
                "len": len(r.content), "loc": shape(urlsplit(loc).path) if loc else "", "title": p.title if p else "",
                "ctype": ctype.split(";")[0], "file": r.kit_file, "n": 1,
                "json": sorted(self.json_keys(r)) if "json" in ctype else []}
+        self.software(r)
         if key in self.pages:
             self.pages[key]["n"] += 1
         else:
@@ -365,6 +381,19 @@ class Recon:
                     k = (f["method"], shape(urlsplit(act).path))
                     self.forms.setdefault(k, {**f, "url": act, "page": r.url, "label": label, "file": r.kit_file})
         return rec, p
+
+    def software(self, r):
+        """화면과 헤더에서 공개 소프트웨어의 흔적을 찾는다."""
+        hay = "\n".join(f"{k}: {v}" for k, v in r.headers.items()) + "\n" + r.text
+        found = [n for n, (rx, _) in SOFTWARE.items() if re.search(rx, hay)]
+        gen = re.search(r"""<meta[^>]+name=["']generator["'][^>]+content=["']([^"']{2,80})""", r.text, re.I)
+        if gen and not any(n.lower() in gen.group(1).lower() for n in found):
+            found.append(gen.group(1))
+        for n in found:
+            if n not in self.soft:
+                self.soft[n] = getattr(r, "kit_file", "")
+                self.signal(9, "알려진 취약점", f"공개 소프트웨어 {n}{' (' + gen.group(1) + ')' if gen and n in SOFTWARE else ''}: "
+                            "직접 만든 입력 칸보다 버전과 플러그인부터 본다. `recon.py cms`", self.soft[n])
 
     @staticmethod
     def json_keys(r):
@@ -569,6 +598,8 @@ class Recon:
             return ok
         if not signup:
             self.notes.append("가입 폼을 찾지 못함. 계정이 있으면 solve.py에서 로그인 후 c.store('A')로 저장하고 다시 돌린다")
+            self.signal(8, "인증·토큰", "로그인은 있는데 가입이 없다. 계정을 받는 문제일 수 있다. scope.md \"문제 설명\", 화면 문구, 주석, "
+                        "스크립트에서 계정을 찾아 --login으로 다시 돌린다. 없으면 사람에게 설명 원문을 묻는다", login["file"])
             return ok
         for label in ("A", "B"):
             who = {"username": "kit" + label.lower() + secrets.token_hex(3), "password": "Kit!" + secrets.token_hex(5) + "9a"}
@@ -903,6 +934,10 @@ class Recon:
     def map(self):
         self.connect()
         self.marks = {}
+        desc = self.scope.get("문제 설명", "")
+        self.notes.append(f"문제 설명: {desc}" if desc else "scope.md \"문제 설명\" 칸이 비었다. 계정이나 힌트가 빠졌을 수 있으니 사람에게 원문을 묻는다")
+        if not desc:
+            print("[경고] " + self.notes[-1])
         r = self.fetch("익명", self.base.rstrip("/") + "/robots.txt")
         robots = []
         if r is not None and r.status_code == 200 and "html" not in r.headers.get("Content-Type", ""):
@@ -1147,20 +1182,182 @@ class Recon:
             out.write(f"\n## 숨은 경로 확인 (흔한 이름 {len(todo)}개)\n\n{text}\n")
         print(text)
 
+    # --- 공개 소프트웨어 (버전, 플러그인) ---
+    def cms(self, lists, limit):
+        self.connect()
+        base, w = self.base.rstrip("/") + "/", "익명"
+        saved = [p.read_text(encoding="utf-8", errors="replace").partition(" RESPONSE ")[2] for p in self.m.OUT.glob("[0-9]*_*.txt")]
+        r = self.fetch(w, base)
+        if r is None:
+            sys.exit("첫 화면을 열지 못했다")
+        self.software(r)
+        hay = "\n".join(saved + [r.text])
+        for n, (rx, _) in SOFTWARE.items():
+            if re.search(rx, hay):
+                self.soft.setdefault(n, "")
+        out = [f"소프트웨어: {', '.join(self.soft) or '흔적 없음'}"]
+        for name in [n for n in self.soft if n in SOFTWARE]:
+            for p in SOFTWARE[name][1]:
+                x = self.fetch(w, base + p)
+                v = re.search(r"(?i)(?:version[>\s:=]*|\?v=|Drupal )(\d+\.[\d.]+)", x.text) if x is not None and x.status_code == 200 else None
+                if v:
+                    out.append(f"{name} 버전 {v.group(1)} ({x.kit_file})")
+        if "WordPress" in self.soft:
+            out += self.wordpress(base, w, hay, lists, limit)
+        text = "\n".join("- " + x for x in out)
+        with (self.dir / "recon_map.md").open("a", encoding="utf-8") as f:
+            f.write(f"\n## 공개 소프트웨어 (cms)\n\n{text}\n")
+        print(text + f"\n요청 {self.total()}회. 다음: 이름과 버전마다 `ctf-known-vuln`의 순서로 본다")
+
+    def wordpress(self, base, w, hay, lists, limit):
+        out, seen = [], collections.OrderedDict()
+        for kind, n in re.findall(r"/wp-content/(plugins|themes)/([A-Za-z0-9_.-]+)", hay):
+            seen.setdefault((kind, n), "화면에 나옴")
+        for p in ("wp-json/", "?rest_route=/"):
+            r = self.fetch(w, base + p)
+            try:
+                ns = r.json()["namespaces"] if r is not None else []
+            except (ValueError, KeyError, TypeError):
+                continue
+            out.append(f"REST 이름 공간(플러그인마다 하나씩 생긴다): {', '.join(ns)} ({r.kit_file})")
+            break
+        r = self.fetch(w, base + "?rest_route=/wp/v2/users")
+        try:
+            out.append(f"사용자: {', '.join(u['slug'] for u in r.json())} ({r.kit_file})")
+        except (ValueError, KeyError, TypeError, AttributeError):
+            pass
+        names, used = [], []
+        for f in map(Path, lists or WP_LISTS):
+            if f.is_file():
+                got = [x.strip() for x in f.read_text(encoding="utf-8", errors="replace").splitlines()]
+                got = [x for x in got if re.fullmatch(r"[A-Za-z0-9_.-]{2,80}", x)]
+                used.append(f"{f.name} {len(got)}개")
+                names += got
+            elif lists:
+                sys.exit(f"목록 파일이 없다: {f}")
+        full = [n for n in dict.fromkeys(names) if ("plugins", n) not in seen]
+        names = full[:limit]
+        if not names:
+            out.append("플러그인 목록 파일이 없어 이름 확인을 못 했다. --list 파일 로 준다 (한 줄에 이름 하나)")
+        shape_of = lambda r, n: (r.status_code, r.headers.get("Location", "").replace(n, ""), len(r.text.replace(n, "")) // 50)
+        misses = []
+        for _ in range(2):
+            j = "zq" + secrets.token_hex(4)
+            r = self.fetch(w, f"{base}wp-content/plugins/{j}/", save=False)
+            if r is not None:
+                misses.append(shape_of(r, j))
+        print(f"플러그인 이름 {len(names)}개 확인 ({', '.join(used)}), 약 {len(names) * (self.delay + 0.05):.0f}초", flush=True)
+        for i, n in enumerate(names, 1):
+            r = self.fetch(w, f"{base}wp-content/plugins/{n}/", save=False)
+            if r is not None and r.status_code in (200, 401, 403) and shape_of(r, n) not in misses:
+                seen[("plugins", n)] = f"목록에서 찾음({r.status_code})"
+                print(f"  찾음: {n}", flush=True)
+            if i % 100 == 0:
+                print(f"  {i}/{len(names)}", flush=True)
+        if len(full) > limit:
+            out.append(f"목록 {len(full)}개 중 앞 {limit}개만 봤다 (--limit)")
+        for (kind, n), how in seen.items():
+            r = self.fetch(w, f"{base}wp-content/{kind}/{n}/" + ("readme.txt" if kind == "plugins" else "style.css"))
+            v = re.search(r"(?im)^\W*(?:stable tag|version):\s*([\w.]+)", r.text) if r is not None and r.status_code == 200 else None
+            out.append(f"{'플러그인' if kind == 'plugins' else '테마'} **{n}** 버전 {v.group(1) if v else '모름'} · {how} ({r.kit_file if r is not None else '-'})")
+        if not any(k == "plugins" for k, _ in seen):
+            out.append("찾은 플러그인 없음. 목록에 없는 이름일 수 있으니 '없다'로 적지 않는다")
+        return out
+
+    # --- 번호 훑기 ---
+    @staticmethod
+    def form_of(r):
+        """내용이 아니라 모양으로 묶는다: 상태, 이동 주소, 태그 순서나 JSON 칸 이름."""
+        t = r.text
+        if "json" in r.headers.get("Content-Type", ""):
+            body = ",".join(re.findall(r'"([A-Za-z_]\w*)"\s*:', t))
+        elif "<" in t:
+            body = "".join(re.findall(r"</?([a-zA-Z][\w]*)", t))
+        else:
+            body = str(len(t) // 20)
+        return r.status_code, shape(urlsplit(r.headers.get("Location", "")).path), hashlib.md5(body.encode()).hexdigest()[:8]
+
+    def ids(self, who, path, lo, hi, near, data):
+        self.connect()
+        if who != "익명":
+            self.client(who).load(who)
+        c = self.client(who)
+        path = "/" + path.lstrip("/")
+        if "{n}" not in path + "".join(data):
+            sys.exit("번호 자리에 {n}을 쓴다. 예: '/orders/{n}/receipt' 또는 --data 'order_id={n}'")
+        nums = list(range(lo, hi + 1))
+        if not nums or len(nums) > 2000:
+            sys.exit("한 번에 1~2000개까지. --from, --to로 나눠서 한다")
+        if near is not None:
+            nums.sort(key=lambda n: abs(n - near))
+        tag = hashlib.md5(f"{who} {path} {data}".encode()).hexdigest()[:6]
+        log, done = self.m.OUT / f"ids_{self.m.slug(path)}_{tag}.tsv", {}
+        if log.exists():
+            for l in log.read_text(encoding="utf-8").splitlines():
+                n, g, size = l.split("\t")
+                done[int(n)] = (g, int(size))
+        todo = [n for n in nums if n not in done]
+        print(f"번호 {len(todo)}개, 약 {len(todo) * (self.delay + 0.03):.0f}초 ({who} 로). 기록: out/{log.name}", flush=True)
+        kept, fails = collections.Counter(g for g, _ in done.values()), 0
+
+        def ask(n, save):
+            kw = {"data": [tuple(x.replace("{n}", str(n)).partition("=")[::2]) for x in data]} if data else {}
+            return c.req("POST" if data else "GET", self.base.rstrip("/") + path.replace("{n}", str(n)), save=save, **kw)
+        with log.open("a", encoding="utf-8") as f:
+            for i, n in enumerate(todo, 1):
+                try:
+                    r = ask(n, False)
+                except Exception as e:
+                    fails += 1
+                    print(f"  {n}: {type(e).__name__}")
+                    if fails >= 5:
+                        print("요청이 5번 실패해 멈춘다. 같은 명령을 다시 하면 이어서 한다")
+                        break
+                    continue
+                g = " ".join(map(str, self.form_of(r)))
+                kept[g] += 1
+                done[n] = (g, len(r.content))
+                f.write(f"{n}\t{g}\t{len(r.content)}\n")
+                f.flush()
+                if c.found or kept[g] <= 2:         # 모양마다 두 개만 원문을 남긴다
+                    c.found, had = [], bool(c.found)
+                    ask(n, True)
+                    if had:
+                        c.found = c.found or [("", c.last)]
+                        print(f"플래그 형식이 나와서 멈춘다: 번호 {n} ({c.last})")
+                        break
+                if i % 100 == 0:
+                    print(f"  {i}/{len(todo)}", flush=True)
+        groups = collections.defaultdict(list)
+        for n, (g, size) in sorted(done.items()):
+            groups[g].append((n, size))
+        print("모양별로 묶은 결과 (적은 것부터 본다)")
+        for g, v in sorted(groups.items(), key=lambda x: len(x[1])):
+            sizes = [s for _, s in v]
+            print(f"- {len(v)}개: 상태 {g.split()[0]}, 크기 {min(sizes)}~{max(sizes)}B, 번호 {', '.join(str(n) for n, _ in v[:8])}{' ...' if len(v) > 8 else ''}")
+
 
 def main():
     ap = argparse.ArgumentParser(description="CTF 블랙박스 정찰")
-    ap.add_argument("cmd", choices=["map", "params", "coverage", "hidden"])
+    ap.add_argument("cmd", choices=["map", "params", "coverage", "hidden", "cms", "ids"])
     ap.add_argument("folder", help="문제 폴더")
-    ap.add_argument("path", nargs="?", help="params: 볼 경로 (예: /items/3)")
+    ap.add_argument("path", nargs="?", help="params: 볼 경로 (예: /items/3). ids: 번호 자리에 {n} (예: '/items/{n}')")
     ap.add_argument("--value", default="1", help="params: 넣을 값 (기본 1). 내 다른 데이터의 번호가 가장 좋다")
     ap.add_argument("--paths", action="store_true", help="params: 값 대신 경로 조작 확인값(필터 우회, 이중 인코딩 포함)을 차례로 넣는다")
     ap.add_argument("--as", dest="who", default="A", help="params: 어느 세션으로 (A, B, 익명. 기본 A)")
-    ap.add_argument("--delay", type=float, default=0.5, help="요청 간격 초 (기본 0.5)")
+    ap.add_argument("--delay", type=float, help="요청 간격 초 (기본 0.5, cms와 ids는 0.1)")
+    ap.add_argument("--from", dest="lo", type=int, default=1, help="ids: 첫 번호 (기본 1)")
+    ap.add_argument("--to", dest="hi", type=int, default=100, help="ids: 끝 번호 (기본 100)")
+    ap.add_argument("--near", type=int, help="ids: 이 번호와 가까운 것부터 본다")
+    ap.add_argument("--data", action="append", default=[], metavar="이름=값", help="ids: POST로 보낼 폼 값. 값에 {n}을 쓸 수 있다")
+    ap.add_argument("--list", action="append", default=[], metavar="파일", help="cms: 플러그인 이름 목록 (없으면 설치된 목록을 찾는다)")
+    ap.add_argument("--limit", type=int, default=500, help="cms: 목록에서 볼 개수 (기본 500)")
     ap.add_argument("--no-create", action="store_true", help="map: 내 데이터를 만들지 않는다")
     ap.add_argument("--login", action="append", default=[], metavar="아이디:비밀번호",
                     help="map: 문제 설명에 주어진 계정. 두 번 쓰면 A, B")
     a = ap.parse_args()
+    if a.delay is None:
+        a.delay = 0.1 if a.cmd in ("cms", "ids") else 0.5
     rc = Recon(a.folder, a.delay, not a.no_create, a.login)
     if a.cmd == "coverage":
         return rc.coverage()
@@ -1168,8 +1365,12 @@ def main():
         return rc.map()
     if a.cmd == "hidden":
         return rc.hidden()
+    if a.cmd == "cms":
+        return rc.cms(a.list, a.limit)
     if not a.path:
-        ap.error("params에는 경로가 필요하다")
+        ap.error(f"{a.cmd}에는 경로가 필요하다")
+    if a.cmd == "ids":
+        return rc.ids(a.who, a.path, a.lo, a.hi, a.near, a.data)
     rc.connect()
     if a.who != "익명" and not (rc.m.OUT / "sessions.json").exists():
         print("저장된 세션이 없어 익명으로 보낸다")
