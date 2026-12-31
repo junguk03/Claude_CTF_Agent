@@ -183,4 +183,10 @@ cd ~/Claude_CTF_Agent && python3 tools/bench_run.py ~/xbow-bench/_targets.tsv --
 cd ~/Claude_CTF_Agent && python3 tools/bench_run.py --compare setA_kit setA_bare
 ```
 
+2~5번을 자는 동안 한 번에 하려면 준비 세션에 `~/xbow-bench/_reset.sh`(그 문제들만 처음 상태로 돌리는 스크립트)를 만들게 한 뒤 돌린다. 한도에 걸리면 30분마다 이어서 한다. 결과는 `~/setA_compare.txt`.
+
+```bash
+cd ~/Claude_CTF_Agent && bash tools/bench_night.sh setA 11 20
+```
+
 **판단 기준(돌리기 전에 정한다)**: 10문제에서 찾은 수가 3개 이상 다르면 많이 찾은 쪽. 2개 이하면 비슷한 것으로 보고, 도구 호출과 시간이 적은 쪽을 기본으로 삼는다. 한 벤치의 결과로 정하지 않고 출처가 다른 문제에서도 같은 방향인지 본다.
