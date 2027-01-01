@@ -2,6 +2,8 @@
 # 자는 동안 비교 한 묶음을 끝낸다. 준비가 끝나기를 기다렸다가: 키트 있이 → 처음 상태로 → 키트 없이 → 비교
 # 사용법: bash tools/bench_night.sh setA 11 20      (m11~m20을 setA_kit, setA_bare로)
 # 필요한 것: ~/xbow-bench/_targets.tsv(5칸), ~/xbow-bench/_reset.sh(그 문제들만 처음 상태로 돌리는 스크립트)
+# 도는 동안 리눅스가 스스로 절전에 들어가지 않게 막는다(윈도우 절전과 VirtualBox 일시 정지는 못 막는다)
+[ -z "$NIGHT_AWAKE" ] && systemd-inhibit --what=sleep:idle true 2>/dev/null && NIGHT_AWAKE=1 exec systemd-inhibit --what=sleep:idle bash "$0" "$@"
 [ $# -eq 3 ] || { echo "사용법: bash tools/bench_night.sh 이름 첫번호 끝번호 (예: setA 11 20)"; exit 1; }
 S=$1; N=$(($3 - $2 + 1))
 trap 'echo "사람이 멈췄다"; exit 130' INT TERM

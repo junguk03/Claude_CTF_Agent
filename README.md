@@ -31,6 +31,7 @@ tools/recon.py        블랙박스 정찰 도구 (map, params, coverage, hidden,
 tools/bench_guide.md  공개 벤치를 윈도우·칼리에서 돌리는 순서
 tools/bench_run.py    벤치 여러 문제를 문제마다 새 세션으로 동시에 풀고 채점
 tools/bench_night.sh   키트 있이/없이 비교를 자는 동안 차례로 돌리기
+tools/bench_trace.py   벤치에서 세션이 한 일을 짧게 뽑기(플래그와 긴 값은 가림)
 ```
 
 **Claude 설정** (숨김 폴더)
