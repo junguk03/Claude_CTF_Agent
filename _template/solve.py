@@ -5,7 +5,7 @@
 
 - 대상 주소는 인자로 받는다. scope.md의 대상 주소와 같은 호스트이거나 로컬(재현용)이어야 한다.
   로컬이 아니면 scope.md 필수 칸도 검사한다 (CLAUDE.md 2번).
-- 요청 하나만 볼 때도 curl 대신 이것을 쓴다(요청 수와 원문이 남는다):
+- 요청 하나는 같은 폴더의 ./curl이 편하다. 세션을 이름으로 저장하거나 값을 바꿔 비교할 때 이것을 쓴다:
   python3 solve.py 대상주소 --req GET /경로 --as A
   python3 solve.py 대상주소 --req POST /login --data username=a --data password=b --as test --store
   응답 내용도 바로 보여 준다(따로 cat 하지 않는다). 특정 줄만 보려면 --show '정규식', 안 보려면 --show none
@@ -32,7 +32,7 @@ from urllib.parse import quote, urljoin, urlsplit
 try:
     import requests
 except ImportError:
-    sys.exit("requests 모듈이 없다. requests가 설치된 파이썬으로 실행한다.")
+    requests = None  # ./curl은 requests 없이 이 파일을 쓴다. 정말 보낼 때 알린다
 
 HERE = Path(__file__).resolve().parent
 OUT = HERE / "out"
@@ -117,7 +117,8 @@ def check_target(target, f):
     if not re.match(r"^https?://", target):
         sys.exit("대상 주소는 http:// 또는 https://로 시작해야 한다.")
     if is_local(target):
-        print("[로컬 재현] 여기서 나온 플래그는 가짜다.")
+        if host_port(target) != host_port(f.get("대상 주소", "")):  # 대상이 원래 로컬이면(벤치) 진짜 플래그다
+            print("[로컬 재현] 여기서 나온 플래그는 가짜다.", file=sys.stderr)
         return
     probs = scope_problems(f)
     if probs:
@@ -169,6 +170,8 @@ def text_of(b):
 
 class Client:
     def __init__(self, base, delay, flag_re, proxy=None, label="", quiet=False):
+        if requests is None:
+            sys.exit("requests 모듈이 없다. requests가 설치된 파이썬으로 실행한다.")
         self.base = base.rstrip("/") + "/"
         self.host = host_port(self.base)
         self.delay = delay

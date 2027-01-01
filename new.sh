@@ -38,7 +38,9 @@ sed \
   -e "s|^- 시작 시각:.*|- 시작 시각: $(esc "$now")|" \
   "$name/scope.md" > "$name/scope.md.tmp"
 mv "$name/scope.md.tmp" "$name/scope.md"
-chmod +x "$name/solve.py" "$name/check_hypotheses.py"
+# 기본으로 쓰지 않는 양식은 넣지 않는다. 필요하면 _template/에서 복사한다.
+rm -f "$name"/{attempt,hypotheses,recon,writeup}.md "$name/check_hypotheses.py"
+chmod +x "$name/curl" "$name/solve.py"
 
 echo "만들었다: $name/"
 echo "다음: $name/scope.md 나머지 칸(종류, 이름, 문제 페이지, 캡처, 규칙 원문)을 채우고, 받은 파일은 $name/src/에 넣는다."

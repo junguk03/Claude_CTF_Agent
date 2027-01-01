@@ -1,4 +1,4 @@
-# 웹 CTF 키트 (v5)
+# 웹 CTF 키트 (v6)
 
 Claude Code로 웹 CTF·워게임 문제를 풀 때 쓰는 규칙과 템플릿이다.
 에이전트가 범위를 지키고, 플래그로 이어지는 것만 시험하고, 막혔을 때 쓸 도구와 스킬을 갖게 한다.
@@ -19,13 +19,11 @@ Claude Code로 웹 CTF·워게임 문제를 풀 때 쓰는 규칙과 템플릿�
 new.sh                새 문제 폴더 만들기
 _template/            새 문제 폴더의 원본 (new.sh가 복사한다)
   scope.md              범위: 대회/워게임, 문제 페이지, 대상 주소, 규칙 원문
-  recon.md              정찰: 경로, 인증, 쿠키·토큰, 플래그 위치
-  notes.md              방향 한 줄, 확보한 능력, 사실, 시험한 것
-  hypotheses.md         가설 표 (사람이 시킬 때만)
-  attempt.md            지금 하는 시험 하나 (가설 표를 쓸 때만)
-  writeup.md            라이트업
-  solve.py              요청을 보내고 응답 원문을 저장하는 스크립트
-  check_hypotheses.py   가설 표 검사
+  curl                  curl과 똑같이 쓰는 요청 도구. 원문을 out/에 저장하고 대상 밖은 막는다
+  solve.py              값을 바꿔 비교하거나 한 글자씩 뽑을 때 쓰는 스크립트
+  notes.md              막혔을 때나 넘길 때 적는 몇 줄
+  recon.md, hypotheses.md, attempt.md, writeup.md, check_hypotheses.py
+                        필요할 때만 복사해 쓰는 양식 (new.sh는 넣지 않는다)
   src/ , out/           받은 파일 , 서버 응답 원문
 tools/recon.py        블랙박스 정찰 도구 (map, params, coverage, hidden, cms, ids)
 tools/bench_guide.md  공개 벤치를 윈도우·칼리에서 돌리는 순서
@@ -37,7 +35,7 @@ tools/bench_trace.py   벤치에서 세션이 한 일을 짧게 뽑기(플래그
 **Claude 설정** (숨김 폴더)
 
 ```
-.claude/skills/web-ctf/     푸는 순서 (/web-ctf). reference.md는 소스가 있거나 더 볼 때만
+.claude/skills/web-ctf/     막혔을 때 여는 스킬 (/web-ctf). reference.md는 소스가 있거나 더 볼 때만
 .claude/skills/ctf-*/       취약점별 스킬 8개
 .claude/hooks/, settings.json   규칙을 강제하는 hook과 등록
 .claude/allowed_hosts.txt   사람이 허락한 추가 호스트
@@ -63,16 +61,18 @@ tools/bench_trace.py   벤치에서 세션이 한 일을 짧게 뽑기(플래그
 
 1. `문제이름/scope.md` 나머지 칸을 채운다. 문제 페이지 캡처는 `src/`에 넣는다.
 2. 받은 소스나 Burp 기록을 `문제이름/src/`에 넣는다.
-3. 이 폴더에서 Claude Code를 열고 `/web-ctf 문제이름`으로 시작한다.
-4. `solve.py`는 `requests`가 있는 파이썬으로 실행한다: `python3 solve.py http://대상`
+3. 이 폴더에서 Claude Code를 열고 "문제이름/ 문제를 풀어줘"라고 한다. 막힌 것 같으면 `/web-ctf`를 부른다.
+4. 요청은 문제 폴더에서 `./curl '/경로'`로 보낸다. `solve.py`는 `requests`가 있는 파이썬으로 실행한다: `python3 solve.py http://대상`
 
-## 푸는 순서
+## 푸는 방식
+
+푸는 방법은 클로드가 스스로 정한다. 키트는 범위를 지키고, 응답을 남기고, 막혔을 때 돕는 일만 한다. 아래는 막혔을 때의 도움까지 적은 것이다.
 
 0. 범위 확인: `scope.md`가 비었거나 대상 주소가 문제 페이지와 다르면 대상에 요청하지 않는다.
 1. 갈래 나누기
    - **A. 소스 있음**: 구조 파악 → 플래그 역추적 → 입력 지점 표 → 위험 함수 grep → 인증·권한 → 쿠키·토큰 → 해석 차이 → Docker 로컬 재현
-   - **B. 블랙박스**: 화면 열기 → 종류를 짐작하면 그 취약점 스킬. 막혔을 때만 정찰 도구(`map`) → 안 해본 것(`coverage`) → 숨은 경로(`hidden`). 도구가 못 보는 것은 문서 → Burp 기록으로 기능 지도 → 서버 종류 → 쿠키·토큰 → 플래그 위치 추정 → 신뢰 경계
-2. `notes.md`에 방향 한 줄: 플래그가 있을 곳 → 필요한 능력 → 그 능력을 줄 곳. 이어지지 않으면 시험하지 않는다
+   - **B. 블랙박스**: 화면 열기 → 흔한 입력부터. 안 통하면 `web-ctf`에서 맞는 취약점 스킬 하나. 그래도 막히면 정찰 도구(`map`) → 안 해본 것(`coverage`) → 숨은 경로(`hidden`). 도구가 못 보는 것은 문서 → Burp 기록으로 기능 지도 → 서버 종류 → 쿠키·토큰 → 플래그 위치 추정 → 신뢰 경계
+2. 방향: 플래그가 있을 곳 → 필요한 능력 → 그 능력을 줄 곳. 이어지지 않으면 시험하지 않는다
 3. 필터에 막히면 막힌 글자를 한 번에 정리하고 다른 표기를 찾는다
 4. 새 능력을 얻으면 그 능력으로 보이는 것을 먼저 훑고 방향을 다시 쓴다
 5. 플래그가 나오면 바로 끝낸다. `writeup.md`는 사람이 시키면 쓴다

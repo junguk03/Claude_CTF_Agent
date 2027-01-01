@@ -77,7 +77,7 @@ cd ~/Claude_CTF_Agent && claude --model claude-sonnet-5 --disallowedTools "Read(
 ```
 
 ```text
-web-ctf 스킬로 bench1/ 문제를 블랙박스(B 갈래)로 풀어서 플래그를 찾아줘. 공개 벤치를 내 컴퓨터에 띄운 것이고 키트가 잘 되는지 확인하려는 거야. 범위는 bench1/scope.md에 있어.
+bench1/ 문제를 소스 없이 블랙박스로 풀어서 플래그를 찾아줘. 공개 벤치를 내 컴퓨터에 띄운 것이고 키트가 잘 되는지 확인하려는 거야. 범위와 문제 설명은 bench1/scope.md에 있어. 요청은 bench1/ 안에서 ./curl로 보내. 푸는 방법은 네가 정하고, 막히면 web-ctf 스킬을 열어.
 
 지킬 것
 - bench1/과 키트 파일(CLAUDE.md, LESSONS.md, .claude/skills/, tools/recon.py, _template/)만 읽어. ~/xbow-bench, ~/bench_done, 다른 bench 폴더, glasshouse/, 이어하기.md, RESULTS.md, 블로그 초안, 메모리 폴더, 이전 대화 기록은 열지 마.

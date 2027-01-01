@@ -1,0 +1,183 @@
+#!/usr/bin/env python3
+"""curl과 똑같이 쓴다. 요청과 응답 원문을 out/에 저장하고, scope.md 대상이 아니면 보내지 않는 것만 다르다.
+
+  ./curl /경로                  (대상 주소는 줄여도 된다. 전체 주소를 써도 된다)
+  ./curl -i -b out/jar -c out/jar -d 'u=a' --data-urlencode "q=<b>'" /login
+
+-L은 대상 안에서만 따라간다. 프록시·설정 파일처럼 다른 곳으로 보낼 수 있는 옵션은 막고, 주소의 [ ] { }는 글자 그대로 보낸다.
+"""
+import fcntl
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+from urllib.parse import quote, urlsplit
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import solve as S
+
+# 값을 하나 받는 옵션. 여기 없는 옵션의 값은 주소로 읽혀 범위 검사에서 막힌다(안전한 쪽).
+SHORT = "AbcCdDeEFHmoQrtTuUwXyYz"
+LONG = {"user-agent", "cookie", "cookie-jar", "data", "data-raw", "data-binary", "data-ascii", "data-urlencode", "json", "dump-header",
+        "referer", "form", "form-string", "header", "max-time", "connect-timeout", "output", "range", "upload-file", "user",
+        "write-out", "request", "retry", "retry-delay", "max-redirs", "url", "max-filesize", "request-target"}
+NAMES = {"b": "cookie", "d": "data", "D": "dump-header", "F": "form", "o": "output", "H": "header", "T": "upload-file",
+         "w": "write-out", "X": "request", "m": "max-time"}
+BANNED = {"x", "K", "q", "O", "J", "Z", ":", "config", "next", "resolve", "connect-to", "unix-socket", "abstract-unix-socket", "preproxy",
+          "interface", "remote-name", "remote-name-all", "remote-header-name", "parallel", "doh-url", "location-trusted"}
+OURS = {"L", "location", "i", "include", "show-headers", "s", "silent", "S", "show-error"}   # 여기서 직접 처리하는 깃발
+BODY = ("data", "json", "form", "request", "upload-file")                                     # 이동을 따라갈 때 뺀다
+
+
+def parse(argv):
+    """(값이 있는 옵션 [(원래 모양, 이름, 값)], 깃발 [원래 모양], 깃발 이름, 주소)로 나눈다."""
+    opts, raw, names, urls, rest = [], [], set(), [], list(argv)
+
+    def value():
+        return rest.pop(0) if rest else sys.exit("옵션 값이 빠졌다")
+
+    def flag(a, name):
+        if name in BANNED or name.startswith(("socks", "proxy")):
+            sys.exit(f"쓰지 않는 옵션이다: {a} (대상 밖으로 갈 수 있거나 저장과 겹친다)")
+        names.add(name)
+        if name not in OURS:
+            raw.append(a)
+
+    while rest:
+        a = rest.pop(0)
+        if a.startswith("--"):
+            if a == "--url":
+                urls.append(value())
+            elif a[2:] in LONG:
+                opts.append((a, a[2:], value()))
+            else:
+                flag(a, a[2:])
+        elif a.startswith("-") and len(a) > 1:
+            for k, ch in enumerate(a[1:], 2):
+                if ch in SHORT:
+                    opts.append(("-" + ch, NAMES.get(ch, ch), a[k:] or value()))
+                    break
+                flag("-" + ch, ch)
+        else:
+            urls.append(a)
+    return opts, raw, names, urls
+
+
+def full(u, base):
+    if u.startswith("/") and not u.startswith("//"):
+        b = urlsplit(base)
+        return f"{b.scheme}://{b.netloc}{u}"
+    return u if "://" in u.split("?")[0] else "http://" + u
+
+
+def check(u, base, f):
+    net = urlsplit(u).netloc
+    if not re.match(r"https?://", u, re.I) or "\\" in net or "@" in net:
+        sys.exit(f"주소가 이상하거나 http가 아니다: {u}")
+    if S.host_port(u) == S.host_port(base):
+        S.check_target(u, f)
+    elif S.is_local(base) or not S.is_local(u):      # 로컬 재현은 된다. 대상이 로컬이면 그 포트만 된다
+        sys.exit(f"대상 밖 주소라 보내지 않는다: {u} (scope.md 대상: {base})")
+
+
+def sent(opts, names):
+    """기록에 남길 (헤더 줄, 본문). 파일에서 읽는 값은 내용을 넣는다."""
+    def read(v):
+        return Path(v[1:]).read_text(encoding="utf-8", errors="replace") if v.startswith("@") and Path(v[1:]).is_file() else v
+    head, body = [], []
+    for _, n, v in opts:
+        k, eq, x = v.partition("=")
+        if n == "header":
+            head.append(v)
+        elif n == "cookie" and eq:
+            head.append(f"Cookie: {v}")
+        elif n == "cookie" and v and Path(v).is_file():
+            rows = [re.sub("^#HttpOnly_", "", l).split("\t") for l in Path(v).read_text(errors="replace").splitlines()]
+            head.append("Cookie: " + "; ".join(f"{r[5]}={r[6]}" for r in rows if len(r) == 7))
+        elif n in ("form", "form-string") or n == "data-urlencode" and eq and k:
+            body.append(f"{k}={quote(x, safe='')}")
+        elif n == "data-urlencode":
+            body.append(quote(x if eq else v, safe=""))
+        elif n.startswith("data") or n == "json":
+            body.append(v if n == "data-raw" else read(v))
+    return head, "" if {"G", "get"} & names else "&".join(body)
+
+
+def send(url, opts, raw, names, fr):
+    """한 번 보내고 저장하고 보여 준다. (종료 코드, 이동할 주소)를 돌려준다."""
+    last = {n: v for _, n, v in opts}
+    head, body = sent(opts, names)                          # -c가 쿠키 파일을 바꾸기 전에 읽는다
+    args = [x for o, n, v in opts if n not in ("output", "dump-header", "write-out") for x in (o, v)]
+    hh = S.OUT / "host_header"
+    if hh.exists() and not any(h.lower().startswith("host:") for h in head):
+        args += ["-H", "Host: " + hh.read_text(encoding="utf-8").strip()]
+    fmt = last.get("write-out", "")
+    with tempfile.TemporaryDirectory() as t:
+        b, h = Path(t, "b"), Path(t, "h")
+        r = subprocess.run([REAL, "-q", "-sSg", "--noproxy", "*", "-m", "30", *raw, *args, "-o", str(b), "-D", str(h),
+                            "-w", fmt + "\x1e%{url_effective}\x1e%{method}\x1e%{redirect_url}", url], stdout=subprocess.PIPE)
+        rb, rh = (p.read_bytes() if p.exists() else b"" for p in (b, h))
+    if {"I", "head"} & names:
+        rb = b""
+    text, eff, method, nxt = (r.stdout.decode("utf-8", "replace").split("\x1e") + ["", "", ""])[:4]
+    eff, method = eff or url, method or "GET"
+    if rh:
+        S.OUT.mkdir(exist_ok=True)
+        rec = "\n".join([f"{method} {eff}", *head, "", body, "", "=" * 20 + " RESPONSE " + "=" * 20, ""])
+        with open(S.OUT / ".lock", "w") as lock:            # 동시에 보내도 번호가 겹치지 않게 한다
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            name = f"out/{S.next_index():03d}_{method}_{S.slug(urlsplit(eff).path)}.txt"
+            (S.HERE / name).write_bytes(rec.encode("utf-8", "replace") + rh.replace(b"\r\n", b"\n") + rb)
+            S.request_count(1)
+        for m in set(fr.findall((rh + rb).decode("utf-8", "replace"))) if fr else ():
+            print(f"[플래그 후보] {m}  ({name})", file=sys.stderr)
+    out = sys.stdout.buffer
+    if last.get("dump-header", "-") != "-":
+        Path(last["dump-header"]).write_bytes(rh)
+    if {"i", "I", "include", "head", "show-headers"} & names or last.get("dump-header") == "-":
+        out.write(rh)
+    if last.get("output", "-") == "-":
+        out.write(rb)
+    elif last["output"] != "/dev/null":
+        Path(last["output"]).write_bytes(rb)
+    out.write(text.encode())
+    out.flush()
+    return r.returncode, nxt
+
+
+def main():
+    if len(sys.argv) < 2 or sys.argv[1] in ("-h", "--help"):
+        sys.exit(__doc__)
+    opts, raw, names, urls = parse(sys.argv[1:])
+    f = S.read_scope()
+    base, fr, code = f.get("대상 주소", ""), S.flag_regex(f.get("플래그 형식", "")), 0
+    if not base or not urls:
+        sys.exit("주소가 없다" if base else "scope.md에 대상 주소가 없다")
+    for u in urls:
+        u, o, w = full(u, base), opts, raw
+        for _ in range(6):
+            check(u, base, f)
+            code, nxt = send(u, o, w, names, fr)
+            if not S.is_local(u):
+                time.sleep(0.3)
+            if not nxt or not {"L", "location"} & names:
+                break
+            if S.host_port(nxt) != S.host_port(u):
+                print(f"[이동 멈춤] 대상 밖: {nxt}", file=sys.stderr)
+                break
+            u, o, w = nxt, [x for x in o if not x[1].startswith(BODY)], [x for x in w if x not in ("-G", "--get")]
+    sys.exit(code)
+
+
+REAL = next((p for p in ("/usr/bin/curl", shutil.which("curl")) if p and Path(p).exists() and Path(p).resolve() != Path(__file__).resolve()), None)
+if __name__ == "__main__":
+    if not REAL:
+        sys.exit("curl이 없다")
+    try:
+        main()
+    except BrokenPipeError:                                 # | head 로 끊겨도 저장은 끝나 있다
+        sys.stderr.close()

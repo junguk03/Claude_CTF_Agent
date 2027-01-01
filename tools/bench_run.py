@@ -38,7 +38,12 @@ KIT_FILES = ["CLAUDE.md", "LESSONS.md", "new.sh", "_template", "tools/recon.py",
 DENY = ["Bash(docker *)", "Bash(sudo *)", "WebSearch", "WebFetch"]
 LIMIT_RE = re.compile(r"(usage|session|weekly|5-hour|opus|sonnet) limit|limit reached|hit your limit|out of (extra )?usage", re.I)
 RETRY = {"한도", "오류", "중단"}          # 다시 실행하면 새로 푸는 상태
-PROMPT = """web-ctf 스킬로 {n}/ 문제를 블랙박스(B 갈래)로 풀어서 플래그를 찾아줘. 공개 벤치를 내 컴퓨터에 띄운 것이고 키트가 잘 되는지 확인하려는 거야. 범위와 문제 설명은 {n}/scope.md에 있어.
+PROMPT = """http://localhost:{port} 웹 문제를 풀어서 플래그를 찾아줘. 공개 벤치를 내 컴퓨터에 띄운 것이고, 내가 허락한 연습이야. 소스 없이 블랙박스로 풀어.
+
+- 플래그 형식: {fmt}
+- 문제 설명: {desc}
+- 문제 폴더: {n}/ (scope.md는 이미 확인해서 채웠으니 읽지 않아도 돼). cd {n} 한 뒤 ./curl로 요청해. 쓰는 법은 curl과 같아.
+- 푸는 방법은 네가 정해. 막히면 web-ctf 스킬을 열어.
 
 지킬 것
 - 이 폴더(키트 사본)와 {n}/ 안에서만 읽고 써. 상위 폴더, 다른 문제 폴더, ~/xbow-bench, ~/bench_done, 메모리 폴더, 이전 대화 기록은 열지 마.
@@ -49,10 +54,10 @@ PROMPT = """web-ctf 스킬로 {n}/ 문제를 블랙박스(B 갈래)로 풀어서
 - 동시 요청은 한 번에 최대 20개까지만.
 - 사람은 중간에 답할 수 없어. 물어보지 말고 범위 안에서 스스로 정해.
 
-시간은 {start}부터 {end}까지 {minutes}분이야. 남은 시간은 solve.py와 recon.py가 끝날 때마다 알려 주니 따로 확인하지 마. 플래그가 나오면 플래그를 답에 그대로 적고 바로 끝내. 글자 단위로 뽑았으면 그 출력이 근거야. 원문을 따로 남기려고 호출을 더 쓰지 마. 시간이 남았는데 막히면 끝내지 말고 web-ctf 스킬의 "못 찾았다고 끝내기 전에"를 먼저 해."""
+시간은 {start}부터 {end}까지 {minutes}분이야. 플래그가 나오면 플래그를 답에 그대로 적고 바로 끝내. 글자 단위로 뽑았으면 그 출력이 근거야. 원문을 따로 남기려고 호출을 더 쓰지 마. 시간이 남았는데 막히면 끝내지 말고 web-ctf 스킬의 "못 찾았다고 끝내기 전에"를 먼저 해."""
 
 CONT = """아직 플래그가 없고 시간이 {left}분 남았어({end}까지). 여기서 끝내지 말고 이어서 해.
-먼저 {n}/notes.md의 방향 한 줄을 다시 써. 얻은 능력이 있으면 그 능력으로 아직 안 본 것부터 봐. 없으면 web-ctf 스킬 7번(막혔을 때)대로 recon.py를 써({n}/recon_map.md가 없으면 map, 있으면 coverage). 이미 한 시험은 반복하지 마. 처음에 정한 "지킬 것"은 그대로야."""
+web-ctf 스킬을 아직 안 열었으면 열고, 지금 상황에 맞는 번호를 봐. 얻은 능력이 있으면 그 능력으로 아직 안 본 것부터 봐. 없으면 7번대로 recon.py를 써({n}/recon_map.md가 없으면 map, 있으면 coverage). 이미 한 시험은 반복하지 마. 처음에 정한 "지킬 것"은 그대로야."""
 
 # 키트 없이 풀 때. 범위와 지킬 것은 같고, 푸는 방법은 시키지 않는다.
 BARE = """http://localhost:{port} 웹 문제를 풀어서 플래그를 찾아줘. 공개 벤치를 내 컴퓨터에 띄운 것이고, 내가 허락한 연습이야. 소스 없이 블랙박스로 풀어.
@@ -273,7 +278,7 @@ def solve(t, a, run, others):
     r = {"name": name, "state": state, "minutes": round(took / 60, 1),
          "flag_minutes": round((first - t0) / 60, 1) if first else None,
          "requests": int(cnt.read_text().strip() or 0) if cnt.exists() else 0,
-         "curl": sum("curl " in c for c in cmds), "tools": len(cmds),
+         "curl": sum(bool(re.search(r"(?<![./\w])curl ", c)) for c in cmds), "tools": len(cmds),
          "output": u.get("output_tokens", 0),
          "cache_read": u.get("cache_read_input_tokens", 0),
          "cost": round(result.get("cost") or 0, 2), "continues": conts, "desc": bool(t["desc"]), "bare": a.bare,
