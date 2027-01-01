@@ -65,12 +65,12 @@ def trace(run, name):
     print(f"도구 호출 {len(steps)}번: " + ", ".join(f"{k} {v}" for k, v in Counter(steps).most_common()))
     for x in lines:
         print(f"[{x[0]}] {x[1]}" + (f"  => {x[2]}" if len(x) > 2 and x[2] else ""))
-    h = d / "kit" / name / "hypotheses.md"
-    if h.exists():
-        print("-- 가설 표")
-        for row in h.read_text(encoding="utf-8").splitlines():
-            if row.startswith(("|", "-")) and not row.startswith("|-"):
-                print(short(row, 260))
+    for title, f in (("노트", "notes.md"), ("가설 표", "hypotheses.md")):
+        h = d / "kit" / name / f
+        rows = [r for r in h.read_text(encoding="utf-8").splitlines() if re.match(r"\|(?!-)|\s*- ?\S", r)] if h.exists() else []
+        if any(r.startswith("| H") for r in rows) or (f == "notes.md" and rows):
+            print(f"-- {title}")
+            print("\n".join(short(r, 260) for r in rows))
 
 
 if len(sys.argv) < 3:

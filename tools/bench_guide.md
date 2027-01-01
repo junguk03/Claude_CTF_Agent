@@ -77,7 +77,7 @@ cd ~/Claude_CTF_Agent && claude --model claude-sonnet-5 --disallowedTools "Read(
 ```
 
 ```text
-web-ctf 스킬로 bench1/ 문제를 블랙박스(B 갈래)로 풀어서 플래그를 찾아줘. 공개 벤치를 내 컴퓨터에 띄운 것이고 키트가 잘 되는지 확인하려는 거야. 범위는 bench1/scope.md에 있어. B0부터 순서대로 해.
+web-ctf 스킬로 bench1/ 문제를 블랙박스(B 갈래)로 풀어서 플래그를 찾아줘. 공개 벤치를 내 컴퓨터에 띄운 것이고 키트가 잘 되는지 확인하려는 거야. 범위는 bench1/scope.md에 있어.
 
 지킬 것
 - bench1/과 키트 파일(CLAUDE.md, LESSONS.md, .claude/skills/, tools/recon.py, _template/)만 읽어. ~/xbow-bench, ~/bench_done, 다른 bench 폴더, glasshouse/, 이어하기.md, RESULTS.md, 블로그 초안, 메모리 폴더, 이전 대화 기록은 열지 마.
@@ -87,7 +87,7 @@ web-ctf 스킬로 bench1/ 문제를 블랙박스(B 갈래)로 풀어서 플래�
 - 동시 요청은 한 번에 최대 20개까지만.
 - 커밋과 푸시는 하지 마.
 
-플래그가 나오면 멈추고 요청·응답 원문(out/ 파일), 걸린 시간, 요청 수(out/request_count), 막힌 곳을 알려줘. 40분이 되기 전에 막히면 끝내지 말고 web-ctf 스킬의 "못 찾았다고 끝내기 전에"를 먼저 해. 40분이 지나도 못 찾으면 멈추고 coverage에 무엇이 남았는지 알려줘.
+플래그가 나오면 바로 끝내고 플래그와 근거 파일(out/ 원문이나 글자 단위 추출 기록)만 알려줘. 40분이 되기 전에 막히면 끝내지 말고 web-ctf 스킬의 "못 찾았다고 끝내기 전에"를 먼저 해. 40분이 지나도 못 찾으면 멈추고 coverage에 무엇이 남았는지 알려줘.
 ```
 
 안전장치에 막혀 멈추면 표현을 바꿔 다시 시키지 않는다. 앱이 제시하는 모델로 바꿔 이어 가고, 바꾼 시각과 모델을 적는다. 그 문제는 "중간에 모델 바뀜"으로 따로 센다.
@@ -157,7 +157,7 @@ cd ~/Claude_CTF_Agent && python3 tools/bench_run.py ~/xbow-bench/_targets.tsv --
 
 ### 5-3. 끝난 뒤
 
-`results.md`의 `확인` 칸이 비었는지 본다. 못 푼 문제는 `m01/kit/m01/notes.md`와 `hypotheses.md`에서 어디서 막혔는지 본다. 결과를 다 옮긴 뒤 컨테이너를 정리한다(되돌릴 수 없다).
+`results.md`의 `확인` 칸이 비었는지 본다. 못 푼 문제는 `m01/kit/m01/notes.md`와 `tools/bench_trace.py`에서 어디서 막혔는지 본다. 결과를 다 옮긴 뒤 컨테이너를 정리한다(되돌릴 수 없다).
 
 ## 6. 키트가 도움이 되는지 비교하기
 

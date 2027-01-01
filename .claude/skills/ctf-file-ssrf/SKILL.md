@@ -35,5 +35,5 @@ description: 파일 이름이나 주소를 받는 입력으로 서버 파일·�
 ## 얻은 뒤 (읽는 순서)
 1. 플래그 파일이 있을 곳: 문제 문구에 나온 이름, `flag.txt`, `/flag`.
 2. `/proc/self/environ`, `/proc/self/cmdline`, `/proc/self/cwd/app.py`. 실행 중인 앱의 위치와 환경 변수가 나온다.
-3. 소스 → import를 따라 필요한 파일만. 소스를 얻으면 `web-ctf` **A 갈래**로 옮긴다.
+3. 소스 → import를 따라 필요한 파일만. 소스를 얻으면 `web-ctf/reference.md` **A**로 옮긴다.
 4. 서명 키, `.env` → `ctf-auth-token`으로 관리자 토큰을 만들거나 `ctf-ssti-deser`(서명된 객체)로.

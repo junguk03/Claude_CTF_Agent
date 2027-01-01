@@ -1102,12 +1102,14 @@ class Recon:
         ck = re.search(r"(?mi)^cookie: (.*)$", hdr)
         return method, shape(u.path or "/"), path.name, vals, ck.group(1) if ck else "", u.path
 
+    def text_of(self, name):
+        f = self.dir / name
+        return f.read_text(encoding="utf-8", errors="replace") if f.exists() else ""
+
     def confirmed(self, reqs):
-        """상태가 '확인'인 가설의 근거·증거에 적힌 out/ 번호를 'POST /login' 모양으로 바꾼다."""
-        f = self.dir / "hypotheses.md"
-        if not f.exists():
-            return set()
-        rows = [l for l in f.read_text(encoding="utf-8").splitlines() if re.search(r"\|\s*확인\s*\|", l)]
+        """notes.md "확보한 능력"과 상태가 '확인'인 가설에 적힌 out/ 번호를 'POST /login' 모양으로 바꾼다."""
+        rows = [l for l in self.text_of("hypotheses.md").splitlines() if re.search(r"\|\s*확인\s*\|", l)]
+        rows += re.findall(r"(?m)^- 확보한 능력:.*(?:\n[ \t]+.*)*", self.text_of("notes.md"))
         nums = {int(n) for l in rows for n in re.findall(r"out/(\d{3,})", l)}
         return {f"{r[0]} {r[1]}" for r in reqs if int(r[2].split("_", 1)[0]) in nums}
 
@@ -1121,7 +1123,10 @@ class Recon:
         real = {v for s in (json.loads(sess.read_text(encoding="utf-8")).values() if sess.exists() else []) for v in s["cookies"].values()}
         issued = real | {m.group(1) for p in self.m.OUT.glob("[0-9]*_*.txt")
                          for m in re.finditer(r"(?mi)^set-cookie: [^=]+=([^;\n]*)", p.read_text(encoding="utf-8", errors="replace"))}
-        done, todo = [], []
+        done, todo, skipped = [], [], 0
+        # 겹쳐 보내기는 단서가 있을 때만 권한다. 사람이 적은 단서(notes.md)면 모두, 정찰이 본 제한 문구면 로그인은 뺀다.
+        noted = re.search(r"(?m)^[-\s]*경쟁 상태 단서\s*:\s*\S", self.text_of("notes.md"))
+        limited = noted or "`ctf-race-logic`" in self.text_of("recon_map.md")
 
         def row(what, kind, hits):
             (done if hits else todo).append(f"{what} × {kind}" + (f" ({', '.join(hits[:3])})" if hits else ""))
@@ -1165,7 +1170,10 @@ class Recon:
                 if fm["kind"] != "로그인":
                     row(what, "없는 칸 추가(role 등)", extra)
                 raced = [r[2] for r in reqs if r[1] == fm["path"] and ".race." in r[2]]
-                row(what, "로그인된 세션에서 목표 화면과 겹쳐 보내기" if fm["kind"] == "로그인" else "동시 요청", raced)
+                if raced or noted or (limited and fm["kind"] != "로그인"):
+                    row(what, "로그인된 세션에서 목표 화면과 겹쳐 보내기" if fm["kind"] == "로그인" else "동시 요청", raced)
+                else:
+                    skipped += 1
         for c in d["cookies"]:
             forged = [r[2] for r in reqs if (m := re.search(re.escape(c) + r"=([^;]*)", r[4])) and m.group(1) not in issued]
             row(f"쿠키 {c}", "값 바꾸기", forged)
@@ -1173,10 +1181,13 @@ class Recon:
         print(f"안 해본 것 {len(todo)}개 (저장된 요청 {len(reqs)}개 기준. 값의 모양으로 분류했으니 '함'도 원문을 확인한다)")
         first = [x for x in todo if any(x.startswith(k + " ") for k in self.confirmed(reqs))]
         if first:
-            print(f"\n먼저 할 것 {len(first)}개 (확인한 가설의 증거가 나온 화면. 새 가설을 세우기 전에 하거나, 안 하는 이유를 notes.md에 적는다)")
+            print(f"\n먼저 할 것 {len(first)}개 (이미 얻은 능력의 근거가 나온 화면)")
             print("\n".join("- " + x for x in first))
             print("\n그다음")
         print("\n".join("- " + x for x in todo if x not in first))
+        if skipped:
+            print(f"\n동시에 보내기 {skipped}개는 단서가 없어 뺐다. 횟수·수량 제한이 있거나 실패한 요청이 세션·상태를 바꾸면 "
+                  "notes.md에 '- 경쟁 상태 단서: 근거'를 적고 다시 돌린다.")
         print(f"\n해본 것 {len(done)}개")
         print("\n".join("- " + x for x in done))
 
